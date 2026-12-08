@@ -37,3 +37,9 @@ SameSite=Lax, 14 days from last use). Every non-GET request on a session sends
 - `GET|POST /:d/plugin-tokens {description}` -> `{token, hint}`, `DELETE /:d/plugin-tokens/:id`
 - `GET /:d/members` -> `{members: [{user_id, email, name, role, guest}], invitations}`; `POST /:d/invitations {email, role: viewer|editor}` (alias `members/invitations`); `PUT|DELETE /:d/members/:user_id`; `DELETE /:d/invitations/:id`
 - `POST /:d/transfer {email}`; `POST /:d/change-team {team}`; `GET /:d/integrations/gsc` -> `{configured, connected, property, email}`
+
+## Dashboard stats access and shared links
+- `/api/v1/stats/*` without a Bearer key accepts a member's session, a shared link (`auth=<slug>`), or a public site.
+- `GET /api/share/:domain?auth=<slug>` -> `{domain, timezone, public, shared_link, password_required}`
+- `POST /api/share/:slug/auth {password}` sets a 24 h cookie for that link.
+- Report unsubscribe links: `GET /sites/:domain/{weekly,monthly}-report/unsubscribe?email=`

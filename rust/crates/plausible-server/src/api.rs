@@ -45,6 +45,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::accounts::routes())
         .merge(crate::teams::routes())
         .merge(crate::sites::routes())
+        .merge(crate::share::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route(
             "/sites/{domain}/{kind}/unsubscribe",
@@ -118,13 +119,40 @@ async fn authorize(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .ok_or_else(|| {
+        .filter(|k| !k.is_empty());
+    let Some(key) = key else {
+        // Dashboard use (web UI): member session, shared link or public site.
+        let missing = || {
             err(
                 StatusCode::UNAUTHORIZED,
                 "Missing API key. Please use a valid Plausible API key as a Bearer Token.",
             )
-        })?;
+        };
+        let domain = p.get("site_id").ok_or_else(missing)?;
+        let site = st
+            .ingestor
+            .sites
+            .read()
+            .unwrap()
+            .get(domain.as_str())
+            .cloned();
+        let Some(site) = site else {
+            return Err(missing());
+        };
+        return match crate::share::dashboard_access(
+            st,
+            headers,
+            site.id,
+            &site.domain,
+            p.get("auth").map(String::as_str),
+        )
+        .await
+        {
+            Ok(true) => Ok(site),
+            Ok(false) => Err(missing()),
+            Err(e) => Err(e.into_response()),
+        };
+    };
     let invalid = || {
         err(StatusCode::UNAUTHORIZED, "Invalid API key or site ID. Please make sure you're using a valid API key with access to the site you've requested.")
     };

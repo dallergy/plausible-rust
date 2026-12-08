@@ -332,3 +332,18 @@ pub fn rate_limited() -> ApiError {
 }
 
 pub type Shared = Arc<WebConfig>;
+
+/// The logged-in user for read-only checks outside extractors (no CSRF check: GET semantics).
+pub async fn session_from_headers(st: &AppState, headers: &HeaderMap) -> Option<SessionUser> {
+    let (mut parts, _) = axum::http::Request::builder()
+        .method(Method::GET)
+        .body(())
+        .ok()?
+        .into_parts();
+    parts.headers = headers.clone();
+    let u = load_session(&parts, st).await.ok()?;
+    if st.web.email_verification && !u.email_verified {
+        return None;
+    }
+    Some(u)
+}

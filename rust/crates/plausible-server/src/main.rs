@@ -10,6 +10,7 @@ mod crypto;
 mod geoip;
 mod remote_ip;
 mod reports;
+mod share;
 mod sites;
 mod static_files;
 mod teams;
