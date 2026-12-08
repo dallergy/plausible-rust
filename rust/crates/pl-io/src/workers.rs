@@ -56,6 +56,13 @@ pub fn register_workers(runner: &mut Runner, pool: PgPool, cfg: IoConfig) {
             async move { perform_import(&pool, &cfg, job).await }
         });
     }
+    {
+        let pool = pool.clone();
+        runner.register(NOTIFY_EXPORT_WORKER, move |job| {
+            let pool = pool.clone();
+            async move { notify_exported(&pool, job).await }
+        });
+    }
     runner.register(import::CLEANER_WORKER, move |job| {
         let pool = pool.clone();
         async move { perform_cleanup(&pool, job).await }
@@ -202,12 +209,90 @@ async fn perform_export(pool: &PgPool, cfg: &IoConfig, job: Job) -> anyhow::Resu
     res.map(|_| ())
 }
 
+fn base_url() -> String {
+    std::env::var("BASE_URL")
+        .unwrap_or_else(|_| "http://localhost:8000".into())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// `Plausible.Workers.NotifyExportedAnalytics`: mails the export result.
+async fn notify_exported(pool: &PgPool, job: Job) -> anyhow::Result<()> {
+    let a = &job.args;
+    let (Some(to), Some(site_id)) = (a["email_to"].as_str(), a["site_id"].as_i64()) else {
+        return Ok(());
+    };
+    let domain: Option<String> = sqlx::query_scalar("SELECT domain FROM sites WHERE id = $1")
+        .bind(site_id)
+        .fetch_optional(pool)
+        .await?;
+    let Some(domain) = domain else { return Ok(()) };
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE email = $1")
+        .bind(to)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    let base = base_url();
+    let c = pl_mail::templates::Ctx { base_url: &base };
+    let email = if a["status"] == "success" {
+        let url = format!("{base}/api/sites/{domain}/exports/latest/download");
+        pl_mail::templates::export_success(&c, to, name.as_deref(), &domain, &url, None)
+    } else {
+        pl_mail::templates::export_failure(&c, to, name.as_deref(), &domain)
+    };
+    pl_mail::enqueue(pool, &email).await?;
+    Ok(())
+}
+
+/// CE's `import_success` / `import_failure` mails to the user who started a CSV import.
+async fn notify_import(pool: &PgPool, import_id: i64, success: bool) -> anyhow::Result<()> {
+    type Row = (
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Date,
+        Date,
+        String,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT u.email::text, u.name, s.domain, i.label, i.start_date, i.end_date, i.source
+         FROM site_imports i JOIN sites s ON s.id = i.site_id JOIN users u ON u.id = i.imported_by_id
+         WHERE i.id = $1",
+    )
+    .bind(import_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((to, name, domain, label, start, end, source)) = row else {
+        return Ok(());
+    };
+    if source != "csv" {
+        return Ok(()); // GA4 mail templates are not ported yet
+    }
+    let fmt = |d: Date| format!("{} {} {}", d.day(), &d.month().to_string()[..3], d.year());
+    let base = base_url();
+    let c = pl_mail::templates::Ctx { base_url: &base };
+    let label = import::display_label(Source::Csv, label.as_deref());
+    let email = pl_mail::templates::csv_import(
+        &c,
+        &to,
+        name.as_deref(),
+        &domain,
+        success,
+        &label,
+        &fmt(start),
+        &fmt(end),
+    );
+    pl_mail::enqueue(pool, &email).await?;
+    Ok(())
+}
+
 async fn notify_export(pool: &PgPool, args: &Value, status: &str) -> anyhow::Result<()> {
     let mut a = args.clone();
     a["status"] = status.into();
     pl_db::jobs::enqueue(
         pool,
-        Enqueue::new("notify_exported_analytics", NOTIFY_EXPORT_WORKER, a),
+        Enqueue::new("notify_exported_analytics", NOTIFY_EXPORT_WORKER, a).max_attempts(5),
     )
     .await?;
     Ok(())
@@ -252,6 +337,9 @@ async fn perform_import(pool: &PgPool, cfg: &IoConfig, job: Job) -> anyhow::Resu
             if source == "csv" {
                 import::csv_on_success(pool, site_id, import_id).await?;
             }
+            if let Err(e) = notify_import(pool, import_id, true).await {
+                tracing::warn!(import_id, error = %e, "import mail failed");
+            }
             Ok(())
         }
         // GA4 rate limit: a resume job was scheduled; keep data and status as they are.
@@ -260,6 +348,9 @@ async fn perform_import(pool: &PgPool, cfg: &IoConfig, job: Job) -> anyhow::Resu
             tracing::warn!(import_id, error = %e, "import failed");
             import::purge_import(pool, import_id).await?;
             import::set_status(pool, import_id, "failed").await?;
+            if let Err(e) = notify_import(pool, import_id, false).await {
+                tracing::warn!(import_id, error = %e, "import mail failed");
+            }
             Ok(())
         }
         Err(e) => {

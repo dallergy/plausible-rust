@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::accounts::routes())
         .merge(crate::teams::routes())
         .merge(crate::sites::routes())
+        .merge(crate::io_routes::routes())
         .with_state(state)
 }
 

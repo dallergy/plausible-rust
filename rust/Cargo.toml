@@ -37,6 +37,7 @@ pl-db = { path = "crates/pl-db" }
 pl-mail = { path = "crates/pl-mail" }
 pl-ingest = { path = "crates/pl-ingest" }
 pl-stats = { path = "crates/pl-stats" }
+pl-io = { path = "crates/pl-io" }
 
 [profile.release]
 opt-level = "s"
