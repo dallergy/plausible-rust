@@ -17,12 +17,25 @@ pub async fn connect(url: &str, max_connections: u32) -> anyhow::Result<PgPool> 
         .parse::<PgConnectOptions>()?
         .statement_cache_capacity(64)
         .log_statements(tracing::log::LevelFilter::Trace);
-    let pool = PgPoolOptions::new()
-        .max_connections(max_connections)
-        .min_connections(1)
-        .idle_timeout(Duration::from_secs(300))
-        .connect_with(opts)
-        .await?;
+    // Retry for up to a minute: in containers the database often starts after us.
+    let mut attempt = 0;
+    let pool = loop {
+        let res = PgPoolOptions::new()
+            .max_connections(max_connections)
+            .min_connections(1)
+            .idle_timeout(Duration::from_secs(300))
+            .connect_with(opts.clone())
+            .await;
+        match res {
+            Ok(p) => break p,
+            Err(e) if attempt < 30 => {
+                attempt += 1;
+                tracing::warn!(error = %e, attempt, "database not ready; retrying in 2 s");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
     Ok(pool)
 }
 
@@ -63,11 +76,23 @@ pub async fn create_site(pool: &PgPool, domain: &str, timezone: &str) -> anyhow:
     .bind(timezone)
     .fetch_one(pool)
     .await?;
+    notify_sites_changed(pool).await?;
     Ok(Site {
         id,
         domain: domain.into(),
         timezone: timezone.into(),
     })
+}
+
+pub const SITES_CHANNEL: &str = "plausible_sites";
+
+/// Tells running servers to reload their site cache now instead of at the next 30 s refresh.
+pub async fn notify_sites_changed(pool: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(SITES_CHANNEL)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Returns the newest salts (current, previous), creating today's if it is missing.

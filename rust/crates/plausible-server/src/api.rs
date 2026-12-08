@@ -23,6 +23,8 @@ pub struct AppState {
     pub pool: pl_db::sqlx::PgPool,
     pub ingestor: Arc<Ingestor>,
     pub secret_key_base: String,
+    /// Read the visitor country from `CDN-RequestCountryCode` (bunny.net) or `CF-IPCountry`.
+    pub trust_cdn_country: bool,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -56,7 +58,15 @@ async fn event(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let ip = remote_ip::get(&headers, peer);
-    let outcome = st.ingestor.ingest(&req, ua, &ip);
+    let country = st
+        .trust_cdn_country
+        .then(|| {
+            ["cdn-requestcountrycode", "cf-ipcountry"]
+                .iter()
+                .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
+        })
+        .flatten();
+    let outcome = st.ingestor.ingest(&req, ua, &ip, country);
     let mut resp = (StatusCode::ACCEPTED, "ok").into_response();
     if !outcome.dropped.is_empty() {
         resp.headers_mut()

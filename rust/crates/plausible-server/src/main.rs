@@ -30,6 +30,9 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "info,sqlx=warn".into()),
         )
         .init();
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck();
+    }
     let cfg = config::Config::from_env()?;
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(cfg.worker_threads)
@@ -67,6 +70,8 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         _ => {}
     }
 
+    bootstrap(&pool, &cfg).await?;
+
     let sites: pl_ingest::SiteMap = Arc::new(RwLock::new(HashMap::new()));
     refresh_sites(&pool, &sites).await?;
     let (current, previous) = pl_db::rotate_and_fetch_salts(&pool, rand::random()).await?;
@@ -83,6 +88,7 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         pool: pool.clone(),
         ingestor: ingestor.clone(),
         secret_key_base: cfg.secret_key_base.clone(),
+        trust_cdn_country: cfg.trust_cdn_country,
     };
 
     let bg = spawn_background(pool.clone(), sites, ingestor.clone());
@@ -105,6 +111,41 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Container-friendly setup from env, idempotent on every start:
+/// `SITES="a.com:Asia/Kolkata,b.org"` creates sites; `ADMIN_API_KEY` registers a Stats API key.
+async fn bootstrap(pool: &pl_db::sqlx::PgPool, cfg: &config::Config) -> anyhow::Result<()> {
+    for entry in cfg
+        .sites
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (domain, tz) = entry.split_once(':').unwrap_or((entry, "Etc/UTC"));
+        pl_db::create_site(pool, domain.trim(), tz.trim()).await?;
+        tracing::info!(domain, "site ready");
+    }
+    if let Some(key) = cfg.admin_api_key.as_deref() {
+        auth::ensure_api_key(pool, &cfg.secret_key_base, "admin", key).await?;
+    }
+    Ok(())
+}
+
+/// `plausible-rs healthcheck`: for container HEALTHCHECKs in images without curl.
+fn healthcheck() -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8000".into());
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>()?))?;
+    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    s.write_all(b"GET /api/system/health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+    let mut buf = [0u8; 16];
+    s.read_exact(&mut buf[..12])?;
+    if &buf[9..12] == b"200" {
+        Ok(())
+    } else {
+        anyhow::bail!("unhealthy")
+    }
+}
+
 async fn refresh_sites(
     pool: &pl_db::sqlx::PgPool,
     sites: &pl_ingest::SiteMap,
@@ -123,6 +164,25 @@ fn spawn_background(
     sites: pl_ingest::SiteMap,
     ingestor: Arc<Ingestor>,
 ) -> tokio::task::JoinHandle<()> {
+    let (lpool, lsites) = (pool.clone(), sites.clone());
+    tokio::spawn(async move {
+        // Reload sites as soon as one is created (LISTEN/NOTIFY), not only every 30 s.
+        loop {
+            let res: anyhow::Result<()> = async {
+                let mut l = pl_db::sqlx::postgres::PgListener::connect_with(&lpool).await?;
+                l.listen(pl_db::SITES_CHANNEL).await?;
+                loop {
+                    l.recv().await?;
+                    refresh_sites(&lpool, &lsites).await?;
+                }
+            }
+            .await;
+            if let Err(e) = res {
+                tracing::warn!(error = %e, "site listener failed; retrying in 5 s");
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         let mut n: u64 = 0;

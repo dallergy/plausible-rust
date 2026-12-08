@@ -7,6 +7,9 @@ pub struct Config {
     pub db_pool_size: u32,
     pub worker_threads: usize,
     pub session_cache_size: usize,
+    pub trust_cdn_country: bool,
+    pub sites: String,
+    pub admin_api_key: Option<String>,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -34,6 +37,14 @@ impl Config {
             db_pool_size: env_or("DATABASE_POOL_SIZE", "8").parse()?,
             worker_threads: env_or("WORKER_THREADS", "2").parse()?,
             session_cache_size: env_or("SESSION_CACHE_SIZE", "60000").parse()?,
+            sites: env_or("SITES", ""),
+            admin_api_key: std::env::var("ADMIN_API_KEY")
+                .ok()
+                .filter(|k| k.len() >= 32),
+            trust_cdn_country: matches!(
+                env_or("TRUST_CDN_COUNTRY_HEADER", "false").as_str(),
+                "true" | "1"
+            ),
         })
     }
 }

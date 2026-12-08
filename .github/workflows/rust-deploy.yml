@@ -1,0 +1,80 @@
+name: plausible-rs image and Bunny deploy
+
+on:
+  push:
+    branches: [master]
+    paths: ["rust/**", "priv/ref_inspector/**", "priv/custom_sources.json", ".github/workflows/rust-deploy.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: rust-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo test --locked
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: rust/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/${{ github.repository }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    env:
+      BUNNYNET_API_KEY: ${{ secrets.BUNNYNET_API_KEY }}
+      POSTGRES_PASSWORD: ${{ secrets.PLAUSIBLE_POSTGRES_PASSWORD }}
+      SECRET_KEY_BASE: ${{ secrets.PLAUSIBLE_SECRET_KEY_BASE }}
+      ADMIN_API_KEY: ${{ secrets.PLAUSIBLE_ADMIN_API_KEY }}
+      SITES: ${{ vars.PLAUSIBLE_SITES }}
+      IMAGE: ghcr.io/${{ github.repository }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when Bunny secrets are not set
+        id: check
+        run: |
+          if [ -z "$BUNNYNET_API_KEY" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY_BASE" ]; then
+            echo "Set BUNNYNET_API_KEY, PLAUSIBLE_POSTGRES_PASSWORD and PLAUSIBLE_SECRET_KEY_BASE to deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.ready == 'true'
+        run: rust/deploy/bunny-deploy.sh

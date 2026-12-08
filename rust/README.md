@@ -15,7 +15,19 @@ Early scaffold. Working today:
 - Monthly partitioned `events` and `sessions` tables, batched `COPY` writer
 - `/api/health`, `/api/system/health/live`, `/api/system/health/ready`
 
-## Run
+## Deploy with Docker
+
+```sh
+cd rust
+cp .env.example .env      # fill in POSTGRES_PASSWORD, SECRET_KEY_BASE, SITES, ADMIN_API_KEY
+docker compose up -d      # plausible-rs + Postgres 17 + Redis, on port 8000
+```
+
+Measured in compose (2026-12-08): plausible-rs 13 MB, Postgres 34 MB, Redis 4 MB.
+The image is 6.6 MB (static binary on `scratch`). For bunny.net (Magic Containers or a
+pull zone in front of your own server) see [docs/deploy-bunny.md](docs/deploy-bunny.md).
+
+## Run from source
 
 ```sh
 export DATABASE_URL=postgres://postgres:postgres@localhost:5432/plausible
@@ -27,7 +39,9 @@ cargo build --release
 ```
 
 Env: `DATABASE_URL`, `SECRET_KEY_BASE`, `PORT` (8000), `LISTEN_IP` (0.0.0.0),
-`DATABASE_POOL_SIZE` (8), `WORKER_THREADS` (2), `SESSION_CACHE_SIZE` (60000).
+`DATABASE_POOL_SIZE` (8), `WORKER_THREADS` (2), `SESSION_CACHE_SIZE` (60000),
+`SITES` (`domain[:timezone],...`, created on start), `ADMIN_API_KEY` (Stats API key, 32+ chars),
+`TRUST_CDN_COUNTRY_HEADER` (record country from bunny.net / Cloudflare headers).
 
 ## Measured memory (release build, Linux x86_64, 2026-12-08)
 

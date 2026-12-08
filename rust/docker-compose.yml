@@ -1,0 +1,75 @@
+# Plausible (Rust) + Postgres + Redis.
+#   cp .env.example .env   # then edit it
+#   docker compose up -d
+# Sites and the Stats API key come from SITES / ADMIN_API_KEY in .env, or by hand:
+#   docker compose exec plausible /plausible-rs create-site example.com Europe/Berlin
+#   docker compose exec plausible /plausible-rs create-api-key my-key
+
+name: plausible-rs
+
+services:
+  plausible:
+    image: ${PLAUSIBLE_IMAGE:-ghcr.io/dallergy/plausible-rust:latest}
+    build:
+      context: ..
+      dockerfile: rust/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://plausible:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/plausible
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?set SECRET_KEY_BASE in .env}
+      PORT: 8000
+      TRUST_CDN_COUNTRY_HEADER: ${TRUST_CDN_COUNTRY_HEADER:-false}
+      SITES: ${SITES:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    ports:
+      - "${HTTP_PORT:-8000}:8000"
+    mem_limit: 64m
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: plausible
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: plausible
+    # Small-host tuning: keeps Postgres around 40-80 MB.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=20
+      - -c
+      - effective_cache_size=256MB
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plausible -d plausible"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+
+  # plausible-rs does not use Redis yet (upstream CE does not either). It is here for
+  # future caching/rate limiting; capped at 16 MB. Remove it if you want the smallest stack.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "16mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 32m
+
+volumes:
+  db-data:

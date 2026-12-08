@@ -72,3 +72,6 @@ npm-debug.log
 # Docker volumes
 .clickhouse_db_vol*
 plausible_db*
+
+# Rust build output
+/rust/target/

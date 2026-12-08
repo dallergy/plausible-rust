@@ -48,8 +48,16 @@ fn now_utc() -> PrimitiveDateTime {
 }
 
 impl Ingestor {
-    pub fn ingest(&self, req: &Request, user_agent: &str, remote_ip: &str) -> Outcome {
-        self.ingest_at(req, user_agent, remote_ip, now_utc())
+    /// `country` is an ISO 3166-1 alpha-2 code from a trusted CDN header, when enabled.
+    /// DIVERGENCE: upstream only uses its GeoIP database; GeoIP is not ported yet.
+    pub fn ingest(
+        &self,
+        req: &Request,
+        user_agent: &str,
+        remote_ip: &str,
+        country: Option<&str>,
+    ) -> Outcome {
+        self.ingest_at(req, user_agent, remote_ip, country, now_utc())
     }
 
     pub fn ingest_at(
@@ -57,8 +65,13 @@ impl Ingestor {
         req: &Request,
         user_agent: &str,
         remote_ip: &str,
+        country: Option<&str>,
         now: PrimitiveDateTime,
     ) -> Outcome {
+        let country_code = country
+            .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+            .map(|c| c.to_ascii_uppercase())
+            .unwrap_or_default();
         let mut out = Outcome::default();
         // UA, source and UTM are per request, not per domain.
         let ua = ua::parse(user_agent);
@@ -134,6 +147,7 @@ impl Ingestor {
                 scroll_depth: req.scroll_depth,
                 engagement_time: req.engagement_time,
                 interactive: req.interactive,
+                country_code: country_code.clone(),
                 ..Default::default()
             };
             match self.sessions.on_event(&ev, prev_uid) {
