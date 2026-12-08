@@ -413,6 +413,17 @@ pub async fn migrate_site(
     }
     report.sessions = inserted;
 
+    // acquisition_channel (server migration 0003) from the same rules CE uses
+    for t in ["events", "sessions"] {
+        sqlx::query(&format!(
+            "UPDATE {t} SET acquisition_channel = pl_acquisition_channel(referrer_source, utm_medium, utm_campaign, utm_source, click_id_param)
+             WHERE site_id = $1"
+        ))
+        .bind(site_id)
+        .execute(pool)
+        .await?;
+    }
+
     for t in tables::STORED {
         let ch_cols = ch.columns(t.name).await?;
         let mut cols: Vec<Col> = vec![
