@@ -1,0 +1,40 @@
+# Temporary helper: runs Plausible CE's own migrations on Postgres and prints the
+# resulting schema, so the Rust port can adopt it exactly. Remove after use.
+name: Dump Plausible CE Postgres schema
+on:
+  push:
+    branches: [ci/ce-schema]
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.12-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports: ["8123:8123"]
+    steps:
+      - name: Run CE migrations
+        run: |
+          sleep 10
+          docker run --rm --network host \
+            -e BASE_URL=http://localhost:8000 \
+            -e SECRET_KEY_BASE=$(openssl rand -base64 48 | tr -d '\n') \
+            -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/plausible_db \
+            -e CLICKHOUSE_DATABASE_URL=http://127.0.0.1:8123/plausible_events_db \
+            ghcr.io/plausible/community-edition:latest \
+            sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate"
+      - name: Print schema
+        run: |
+          docker run --rm --network host -e PGPASSWORD=postgres postgres:16-alpine \
+            pg_dump -h 127.0.0.1 -U postgres --schema-only --no-owner --no-privileges plausible_db \
+            | sed 's/^/SCHEMA| /'
+          docker run --rm --network host -e PGPASSWORD=postgres postgres:16-alpine \
+            psql -h 127.0.0.1 -U postgres plausible_db -Atc "select version from schema_migrations order by 1" \
+            | sed 's/^/MIGRATION| /'
