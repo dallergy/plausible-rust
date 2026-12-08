@@ -21,6 +21,10 @@ harness that replays the same requests against upstream and this server.
 | `Plausible.Ingestion.Geolocation`, `Plausible.Geo` | `pl-ingest/src/geo.rs`, `plausible-server/src/geoip.rs` |
 | `PlausibleWeb.RemoteIP` | `plausible-server/src/remote_ip.rs` |
 | `Auth.ApiKey.do_hash/1` | `plausible-server/src/auth.rs` |
+| `Plausible.Exports`, `Workers.ExportAnalytics` | `pl-io/src/export.rs`, `pl-io/src/workers.rs` |
+| `Imported.CSVImporter`, `Imported.Importer`, `Imported` (clamp_dates), `Purge` (imported) | `pl-io/src/import.rs`, `pl-io/src/names.rs` |
+| `Imported.GoogleAnalytics4`, `Google.GA4.*` | `pl-io/src/ga4.rs` |
+| ClickHouse `imported_*` tables | `pl-db/migrations/0010_imported_tables.sql` |
 
 ## Intended divergences
 
@@ -40,7 +44,7 @@ harness that replays the same requests against upstream and this server.
 - API keys are not scoped to an owner: any valid key reads any site (no accounts yet)
 - Stats metrics: time_on_page, scroll_depth, conversion_rate, exit_rate, percentage;
   session metrics in event-level breakdowns; comparisons; imported data merge
-- Query API v2, dashboard internal API, Sites API, accounts, UI, reports, import/export
+- Query API v2, dashboard internal API, Sites API, accounts, UI, reports, import/export HTTP routes (library done: see docs/import-export.md)
 
 ## Verification
 
