@@ -1221,6 +1221,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pl-io"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crc32fast",
+ "flate2",
+ "futures-util",
+ "pl-db",
+ "pl-ingest",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "pl-stats"
 version = "0.1.0"
 dependencies = [
