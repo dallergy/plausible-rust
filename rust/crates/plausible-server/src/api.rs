@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::teams::routes())
         .merge(crate::sites::routes())
         .merge(crate::share::routes())
+        .merge(crate::io_routes::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route(
             "/sites/{domain}/{kind}/unsubscribe",

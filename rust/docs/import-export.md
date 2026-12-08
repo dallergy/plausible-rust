@@ -60,6 +60,19 @@ Not yet ported: GA4 city name → GeoNames id (`Location.get_city/2`); cities im
 `sessions_v2 FINAL` (sign = 1) and the `imported_*` tables per site via `TabSeparated` →
 `COPY`. Not yet run against a live ClickHouse; conversions are unit-tested.
 
+## HTTP API (`plausible-server/src/io_routes.rs`, site owner/admin only)
+
+| Route | Result |
+| --- | --- |
+| `GET /api/sites/:domain/imports` | `[{id, source, label, start_date, end_date, status, progress, pageviews, error}]` |
+| `POST /api/sites/:domain/imports/csv` (multipart `files[]`: CSVs or a CE zip) | `{import_id, start_date, end_date, clamped}` or 422 `{error: invalid_filename \| no_files \| no_time_window \| import_in_progress}` |
+| `DELETE /api/sites/:domain/imports/:id` | cancels its jobs, purges its rows, deletes it |
+| `POST …/imports/ga4/authorize` → Google → `GET /auth/google/callback` | sets an encrypted 10-minute cookie, redirects to `/:domain/settings/imports-exports?ga4=pick` |
+| `GET …/imports/ga4/properties`, `POST …/imports/ga4 {property}` | property list; start import (401 `ga4_session_expired` when the cookie is gone) |
+| `POST …/exports`, `GET …/exports/latest`, `GET …/exports/latest/download` | start (422 `no_data`), status `{status, filename, size_bytes, download_url}`, the zip |
+
+Mail: export ready/failed and CSV import done/failed use the `pl-mail` templates (CE subjects).
+
 ## CLI
 
 ```
