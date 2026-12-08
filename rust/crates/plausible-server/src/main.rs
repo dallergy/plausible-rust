@@ -43,6 +43,9 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "info,sqlx=warn".into()),
         )
         .init();
+    if std::env::args().nth(1).as_deref() == Some("password-strength") {
+        return accounts::password_strength_cli();
+    }
     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
         return healthcheck();
     }

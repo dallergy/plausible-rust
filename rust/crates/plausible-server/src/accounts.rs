@@ -105,21 +105,68 @@ pub fn valid_email(e: &str) -> bool {
 }
 
 /// CE `validate_password_length` + `validate_password_strength`.
-fn check_password(errs: &mut Errors, field: &str, pw: &str, name: &str, email: &str) {
+async fn check_password(errs: &mut Errors, field: &str, pw: &str, name: &str, email: &str) {
     if pw.chars().count() < 12 {
         errs.add(field, "has to be at least 12 characters");
     } else if pw.chars().count() > 128 {
         errs.add(field, "cannot be longer than 128 characters");
-    } else if pw.len() <= 32 {
-        let inputs: Vec<&str> = [name, email]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect();
-        let score = zxcvbn::zxcvbn(pw, &inputs).score() as u8;
-        if score <= 2 {
-            errs.add(field, "is too weak");
+    } else if pw.len() <= 32 && password_score(pw, name, email).await <= 2 {
+        errs.add(field, "is too weak");
+    }
+}
+
+/// zxcvbn's dictionaries cost ~13 MB of heap that is never returned once
+/// loaded, so the score is computed in a short-lived child process
+/// (`plausible-rs password-strength`). Falls back to in-process scoring if
+/// the child can't be spawned.
+async fn password_score(pw: &str, name: &str, email: &str) -> u8 {
+    use tokio::io::AsyncWriteExt;
+    let input = format!("{pw}\n{name}\n{email}\n");
+    let child = std::env::current_exe().and_then(|exe| {
+        tokio::process::Command::new(exe)
+            .arg("password-strength")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+    });
+    if let Ok(mut child) = child {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes()).await;
+        }
+        if let Ok(Ok(out)) =
+            tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output()).await
+        {
+            if let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<u8>() {
+                return n;
+            }
         }
     }
+    tracing::warn!("password-strength subprocess failed; scoring in process");
+    password_strength_score(pw, name, email)
+}
+
+pub fn password_strength_score(pw: &str, name: &str, email: &str) -> u8 {
+    let inputs: Vec<&str> = [name, email]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    zxcvbn::zxcvbn(pw, &inputs).score() as u8
+}
+
+/// Entry point for `plausible-rs password-strength`: reads password, name and
+/// email (one per line) from stdin and prints the zxcvbn score.
+pub fn password_strength_cli() -> anyhow::Result<()> {
+    use std::io::Read;
+    let mut buf = String::new();
+    std::io::stdin().take(4096).read_to_string(&mut buf)?;
+    let mut lines = buf.split('\n');
+    let pw = lines.next().unwrap_or("");
+    let name = lines.next().unwrap_or("");
+    let email = lines.next().unwrap_or("");
+    println!("{}", password_strength_score(pw, name, email));
+    Ok(())
 }
 
 // ---------- sessions ----------
@@ -262,7 +309,7 @@ async fn register(
             errs.add("email", "must match the invitation email");
         }
     }
-    check_password(&mut errs, "password", &b.password, &name, &email);
+    check_password(&mut errs, "password", &b.password, &name, &email).await;
     if b.password_confirmation
         .as_deref()
         .is_some_and(|c| c != b.password)
@@ -541,7 +588,8 @@ async fn change_password(
         &b.password,
         u.name.as_deref().unwrap_or(""),
         &u.email,
-    );
+    )
+    .await;
     if b.password_confirmation
         .as_deref()
         .is_some_and(|c| c != b.password)
@@ -799,7 +847,8 @@ async fn reset_confirm(State(st): State<AppState>, Json(b): Json<ResetConfirm>) 
         &b.password,
         name.as_deref().unwrap_or(""),
         email,
-    );
+    )
+    .await;
     errs.check()?;
     let hash = crypto::hash_password(b.password).await?;
     sqlx::query("UPDATE users SET password_hash = $2, email_verified = true, updated_at = now() AT TIME ZONE 'UTC' WHERE id = $1")

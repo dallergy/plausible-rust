@@ -20,7 +20,15 @@ harness that replays the same requests against upstream and this server.
 | `ExternalStatsController` | `plausible-server/src/api.rs` |
 | `Plausible.Ingestion.Geolocation`, `Plausible.Geo` | `pl-ingest/src/geo.rs`, `plausible-server/src/geoip.rs` |
 | `PlausibleWeb.RemoteIP` | `plausible-server/src/remote_ip.rs` |
-| `Auth.ApiKey.do_hash/1` | `plausible-server/src/auth.rs` |
+| `Auth.ApiKey.do_hash/1`, `AuthorizePublicAPI` | `plausible-server/src/auth.rs` |
+| CE Ecto migrations (Postgres schema) | `pl-db/migrations/0001_ce_schema.sql` |
+| Oban (`oban_jobs`) | `pl-db/src/jobs.rs` |
+| `Plausible.Mailer`, `PlausibleWeb.Email` + templates | `pl-mail` |
+| `Plausible.Auth.*`, `UserAuth`, `UserSession(s)`, `EmailVerification`, `TOTP` (+ Vault) | `plausible-server/src/accounts.rs`, `crypto.rs`, `web.rs` |
+| `Plausible.Teams.*` (memberships, invitations, site transfer, TeamRolePermissions) | `plausible-server/src/teams.rs`, `access.rs` |
+| `Plausible.Site`, `Goals`, `Funnels`, `Shields`, shared links, reports, plugin tokens | `plausible-server/src/sites.rs`, `pl-core::Shields` |
+| `ScheduleEmailReports`, `SendEmailReport`, `TrafficChangeNotifier`, `CleanUserSessions`, `CleanInvitations` | `plausible-server/src/reports.rs` |
+| `PlausibleWeb.TrackerPlug`, `PlausibleWeb.Tracker.build_script` | `plausible-server/src/static_files.rs` |
 
 ## Intended divergences
 
@@ -31,16 +39,22 @@ harness that replays the same requests against upstream and this server.
   names are mapped to upstream spellings for common agents; rare agents will differ.
 - Referrer matching in `referers.yml` walks parent domains; RefInspector has extra path rules.
 - `u` must be an absolute URL (`url` crate); Elixir's `URI.parse` also accepts relative ones.
+- The web app is a JSON API (`docs/app-api.md`) plus the new UI instead of Phoenix
+  LiveView pages; rules, roles, tables and email wording follow CE.
+- Password reset links are HMAC-signed and single use (CE: Phoenix.Token, reusable for
+  30 minutes). Login sessions use a `_plausible_session` cookie holding the CE
+  `user_sessions` token (CE stores it inside the signed Phoenix session cookie).
+- Weekly/monthly report emails carry the same numbers as CE but a simpler HTML layout.
 
 ## Not yet ported (scaffold)
 
-- Shields (IP/country/page/hostname), datacenter and threat IP lists, verification agent
+- Datacenter and threat IP lists, verification agent
 - City overrides (`Plausible.Ingestion.CityOverrides`), `A1` for anonymous VPN IPs,
   acquisition channel, `path` prop sync for system events
-- API keys are not scoped to an owner: any valid key reads any site (no accounts yet)
 - Stats metrics: time_on_page, scroll_depth, conversion_rate, exit_rate, percentage;
   session metrics in event-level breakdowns; comparisons; imported data merge
-- Query API v2, dashboard internal API, Sites API, accounts, UI, reports, import/export
+- Query API v2, dashboard internal API, Sites API (EE only upstream)
+- Goal conversions in email reports, funnel stats, Google Search Console, SSO (EE only)
 
 ## Verification
 
