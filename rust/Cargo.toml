@@ -34,6 +34,7 @@ tar = "0.4"
 
 pl-core = { path = "crates/pl-core" }
 pl-db = { path = "crates/pl-db" }
+pl-mail = { path = "crates/pl-mail" }
 pl-ingest = { path = "crates/pl-ingest" }
 pl-stats = { path = "crates/pl-stats" }
 

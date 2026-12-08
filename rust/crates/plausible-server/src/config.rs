@@ -16,6 +16,8 @@ pub struct Config {
     pub persistent_cache_dir: std::path::PathBuf,
     pub admin_api_key: Option<String>,
     pub admin_email: Option<String>,
+    pub registration: crate::web::Registration,
+    pub email_verification: bool,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -31,29 +33,7 @@ fn non_empty(key: &str) -> Option<String> {
 
 /// Plausible CE variables that are accepted but have no effect yet, because the feature
 /// is not ported. Logged once at start so nobody assumes they work.
-pub const NOT_YET_USED: &[&str] = &[
-    "TOTP_VAULT_KEY",
-    "DISABLE_REGISTRATION",
-    "ENABLE_EMAIL_VERIFICATION",
-    "CLICKHOUSE_DATABASE_URL",
-    "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET",
-    "GEONAMES_SOURCE_FILE",
-    "MAILER_ADAPTER",
-    "MAILER_EMAIL",
-    "MAILER_NAME",
-    "SMTP_HOST_ADDR",
-    "SMTP_HOST_PORT",
-    "SMTP_USER_NAME",
-    "SMTP_USER_PWD",
-    "SMTP_HOST_SSL_ENABLED",
-    "POSTMARK_API_KEY",
-    "MAILGUN_API_KEY",
-    "MAILGUN_DOMAIN",
-    "MAILGUN_BASE_URI",
-    "MANDRILL_API_KEY",
-    "SENDGRID_API_KEY",
-];
+pub const NOT_YET_USED: &[&str] = &["CLICKHOUSE_DATABASE_URL", "GEONAMES_SOURCE_FILE"];
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
@@ -85,6 +65,22 @@ impl Config {
                 .unwrap_or_else(|| "/var/lib/plausible".into())
                 .into(),
             admin_email: non_empty("ADMIN_EMAIL"),
+            // CE default is invite_only.
+            registration: match non_empty("DISABLE_REGISTRATION")
+                .as_deref()
+                .unwrap_or("invite_only")
+            {
+                "true" | "1" => crate::web::Registration::Closed,
+                "false" | "0" => crate::web::Registration::Open,
+                "invite_only" => crate::web::Registration::InviteOnly,
+                other => anyhow::bail!(
+                    "DISABLE_REGISTRATION must be true, false or invite_only, got {other:?}"
+                ),
+            },
+            email_verification: matches!(
+                non_empty("ENABLE_EMAIL_VERIFICATION").as_deref(),
+                Some("true" | "1")
+            ),
             admin_api_key: std::env::var("ADMIN_API_KEY")
                 .ok()
                 .filter(|k| k.len() >= 32),

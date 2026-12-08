@@ -1,10 +1,19 @@
 //! plausible-rs: a lean Plausible CE server on Postgres only.
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
+mod access;
+mod accounts;
 mod api;
 mod auth;
 mod config;
+mod crypto;
 mod geoip;
 mod remote_ip;
+mod sites;
+mod teams;
+mod web;
+
+pub const PRODUCT_NAME: &str = "Plausible CE";
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -106,11 +115,43 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         geo,
     });
 
+    let base_url = cfg
+        .base_url
+        .clone()
+        .unwrap_or_else(|| {
+            format!(
+                "http://localhost:{}",
+                cfg.listen.rsplit(':').next().unwrap_or("8000")
+            )
+        })
+        .trim_end_matches('/')
+        .to_string();
+    let base_host = url::Url::parse(&base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "localhost".into());
+    let mailer = std::sync::Arc::new(pl_mail::Mailer::from_env(&base_host)?);
+    let web = std::sync::Arc::new(web::WebConfig {
+        secure_cookies: base_url.starts_with("https://"),
+        base_url,
+        registration: cfg.registration,
+        email_verification: cfg.email_verification,
+        vault: crypto::Vault::from_env(&cfg.secret_key_base)?,
+        mailer_configured: mailer.is_configured(),
+        limiter: Default::default(),
+    });
+
+    let mut runner = pl_db::jobs::Runner::new(pool.clone());
+    pl_mail::register_worker(&mut runner, mailer);
+    sites::register_workers(&mut runner, pool.clone());
+    let jobs = runner.spawn();
+
     let state = api::AppState {
         pool: pool.clone(),
         ingestor: ingestor.clone(),
         secret_key_base: cfg.secret_key_base.clone(),
         trust_cdn_country: cfg.trust_cdn_country,
+        web,
     };
 
     let bg = spawn_background(pool.clone(), sites, ingestor.clone());
@@ -126,6 +167,7 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
 
     tracing::info!("shutting down; flushing buffers");
     bg.abort();
+    jobs.abort();
     // Dropping the last writer handle lets the writer flush and exit.
     drop(Arc::try_unwrap(ingestor).ok());
     let _ = tokio::time::timeout(Duration::from_secs(10), writer_join).await;

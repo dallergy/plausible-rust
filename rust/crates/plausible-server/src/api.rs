@@ -25,6 +25,7 @@ pub struct AppState {
     pub secret_key_base: String,
     /// Read the visitor country from `CDN-RequestCountryCode` (bunny.net) or `CF-IPCountry`.
     pub trust_cdn_country: bool,
+    pub web: crate::web::Shared,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -40,6 +41,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/stats/timeseries", get(timeseries))
         .route("/api/v1/stats/breakdown", get(breakdown))
         .route("/api/v1/stats/realtime/visitors", get(realtime))
+        .merge(crate::accounts::routes())
+        .merge(crate::teams::routes())
+        .merge(crate::sites::routes())
         .with_state(state)
 }
 
