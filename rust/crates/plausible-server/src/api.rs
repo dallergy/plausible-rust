@@ -1,0 +1,262 @@
+//! HTTP routes. Paths, status codes and bodies follow upstream CE.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use pl_ingest::{parse_request, Ingestor};
+use pl_stats::period;
+use pl_stats::query::{parse_filters, Metric};
+use pl_stats::sql::{self, Interval};
+use serde_json::json;
+
+use crate::{auth, remote_ip};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: pl_db::sqlx::PgPool,
+    pub ingestor: Arc<Ingestor>,
+    pub secret_key_base: String,
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route(
+            "/api/event",
+            post(event).layer(DefaultBodyLimit::max(1_000_000)),
+        )
+        .route("/api/health", get(ready))
+        .route("/api/system/health/live", get(live))
+        .route("/api/system/health/ready", get(ready))
+        .route("/api/v1/stats/aggregate", get(aggregate))
+        .route("/api/v1/stats/timeseries", get(timeseries))
+        .route("/api/v1/stats/breakdown", get(breakdown))
+        .route("/api/v1/stats/realtime/visitors", get(realtime))
+        .with_state(state)
+}
+
+async fn event(
+    State(st): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let req = match parse_request(&body) {
+        Ok(r) => r,
+        Err(errs) => return (StatusCode::BAD_REQUEST, Json(errs)).into_response(),
+    };
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let ip = remote_ip::get(&headers, peer);
+    let outcome = st.ingestor.ingest(&req, ua, &ip);
+    let mut resp = (StatusCode::ACCEPTED, "ok").into_response();
+    if !outcome.dropped.is_empty() {
+        resp.headers_mut()
+            .insert("x-plausible-dropped", outcome.dropped.len().into());
+    }
+    resp
+}
+
+async fn live() -> impl IntoResponse {
+    Json(json!({ "status": "ok" }))
+}
+
+async fn ready(State(st): State<AppState>) -> Response {
+    match pl_db::sqlx::query("SELECT 1").execute(&st.pool).await {
+        Ok(_) => Json(json!({ "postgres": "ok" })).into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "postgres": "error" })),
+        )
+            .into_response(),
+    }
+}
+
+fn err(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+type Params = HashMap<String, String>;
+
+/// Bearer-key check plus site lookup, as `PlausibleWeb.Plugs.AuthorizePublicAPI`.
+async fn authorize(
+    st: &AppState,
+    headers: &HeaderMap,
+    p: &Params,
+) -> Result<pl_core::Site, Response> {
+    let key = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| {
+            err(
+                StatusCode::UNAUTHORIZED,
+                "Missing API key. Please use a valid Plausible API key as a Bearer Token.",
+            )
+        })?;
+    let invalid = || {
+        err(StatusCode::UNAUTHORIZED, "Invalid API key or site ID. Please make sure you're using a valid API key with access to the site you've requested.")
+    };
+    if !auth::verify(&st.pool, &st.secret_key_base, key).await {
+        return Err(invalid());
+    }
+    let domain = p.get("site_id").ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "Missing site ID. Please provide the required site_id parameter with your request.",
+        )
+    })?;
+    st.ingestor
+        .sites
+        .read()
+        .unwrap()
+        .get(domain.as_str())
+        .cloned()
+        .ok_or_else(invalid)
+}
+
+async fn build_query(
+    st: &AppState,
+    site: &pl_core::Site,
+    p: &Params,
+) -> Result<pl_stats::Query, Response> {
+    let today = sql::today_in(&st.pool, &site.timezone)
+        .await
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let period = p.get("period").map(String::as_str).unwrap_or("30d");
+    let range = period::resolve(period, p.get("date").map(String::as_str), today)
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    let filters = parse_filters(p.get("filters").map(String::as_str).unwrap_or(""))
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    Ok(pl_stats::Query {
+        site_id: site.id,
+        timezone: site.timezone.clone(),
+        range,
+        filters,
+    })
+}
+
+fn metrics(p: &Params) -> Result<Vec<Metric>, Response> {
+    p.get("metrics")
+        .map(String::as_str)
+        .unwrap_or("visitors")
+        .split(',')
+        .map(|m| Metric::parse(m.trim()).map_err(|e| err(StatusCode::BAD_REQUEST, e.0)))
+        .collect()
+}
+
+async fn aggregate(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    let site = match authorize(&st, &headers, &p).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let (q, m) = match (build_query(&st, &site, &p).await, metrics(&p)) {
+        (Ok(q), Ok(m)) => (q, m),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    match sql::aggregate(&st.pool, &q, &m).await {
+        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn timeseries(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    let site = match authorize(&st, &headers, &p).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let (q, m) = match (build_query(&st, &site, &p).await, metrics(&p)) {
+        (Ok(q), Ok(m)) => (q, m),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    let default_interval = match p.get("period").map(String::as_str) {
+        Some("6mo" | "12mo" | "year") => "month",
+        _ => "date",
+    };
+    let interval = match p.get("interval").map(String::as_str).unwrap_or(default_interval) {
+        "date" => Interval::Date,
+        "month" => Interval::Month,
+        other => {
+            return err(StatusCode::BAD_REQUEST, format!("Error parsing `interval` parameter: invalid interval `{other}`. Valid intervals are `date`, `month`"))
+        }
+    };
+    match sql::timeseries(&st.pool, &q, &m, interval).await {
+        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn breakdown(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    let site = match authorize(&st, &headers, &p).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let Some(prop) = p.get("property") else {
+        return err(StatusCode::BAD_REQUEST, "The `property` parameter is required. Please provide at least one property to show a breakdown by.");
+    };
+    let (q, m) = match (build_query(&st, &site, &p).await, metrics(&p)) {
+        (Ok(q), Ok(m)) => (q, m),
+        (Err(r), _) | (_, Err(r)) => return r,
+    };
+    let limit = match p.get("limit").map(|l| l.parse::<i64>()) {
+        None => 100,
+        Some(Ok(l)) if (1..=1000).contains(&l) => l,
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "Please provide limit as a number between 1 and 1000.",
+            )
+        }
+    };
+    let page = match p.get("page").map(|l| l.parse::<i64>()) {
+        None => 1,
+        Some(Ok(n)) if n > 0 => n,
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "Please provide page as a number greater than 0.",
+            )
+        }
+    };
+    match sql::breakdown(&st.pool, &q, prop, &m, limit, page).await {
+        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.0),
+    }
+}
+
+async fn realtime(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    let site = match authorize(&st, &headers, &p).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match sql::current_visitors(&st.pool, site.id).await {
+        Ok(n) => Json(json!(n)).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "plausible-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "plausible-rs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+hex.workspace = true
+mimalloc.workspace = true
+libmimalloc-sys.workspace = true
+pl-core.workspace = true
+pl-db.workspace = true
+pl-ingest.workspace = true
+pl-stats.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
