@@ -22,7 +22,7 @@ export function SiteSettings({ domain, section, initials }: { domain: string; se
         <nav aria-label="Settings sections">{SECTIONS.map(([k, l]) => <Link key={k} href={base + k} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
         <main>
           <ErrorNote error={site.error} />
-          {!site.data ? <Skeleton h={180} rows={2} /> : <>
+          {!site.data ? (site.error ? null : <Skeleton h={180} rows={2} />) : <>
             {sec === 'general' && <General site={site.data} onSaved={(s) => { site.setData(s); if (s.domain !== domain) navigate(`/${encodeURIComponent(s.domain)}/settings/general`, true); }} />}
             {sec === 'people' && <People domain={domain} />}
             {sec === 'visibility' && <Visibility site={site.data} onSaved={site.setData} />}
@@ -77,7 +77,7 @@ function People({ domain }: { domain: string }) {
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('viewer'); const [err, setErr] = useState<string | null>(null);
   return <Card title="People" desc="Team members see every team site. Guests see only this one." action={<button class="btn btn-primary" onClick={() => setInviting(true)}>Invite member</button>}>
     <ErrorNote error={members.error} />
-    {!members.data ? <Skeleton rows={3} h={48} /> : <div>
+    {!members.data ? (members.error ? null : <Skeleton rows={3} h={48} />) : <div>
       {members.data.members.map((m) => <div key={m.user_id} class="list-row">
         <div class="main"><div style={{ fontWeight: 500 }}>{m.name || m.email}</div><div class="sub">{m.email}{m.guest ? ' · guest' : ' · team member'}</div></div>
         {m.role === 'owner' || !m.guest ? <span class="badge" style={{ textTransform: 'capitalize' }}>{m.role}</span> : <>
@@ -107,7 +107,7 @@ function Visibility({ site, onSaved }: { site: Site; onSaved: (s: Site) => void 
       action={<Switch checked={site.public} label="Public dashboard" onChange={(v) => api.update(site.domain, { public: v }).then(onSaved).catch((x) => toast(x.message))} />} />
     <Card title="Shared links" desc="Private links you can hand out, with an optional password." action={<button class="btn btn-primary" onClick={() => setCreating(true)}>New link</button>}>
       <ErrorNote error={links.error} />
-      {!links.data ? <Skeleton rows={2} h={48} /> : links.data.length === 0 ? <div class="empty">No shared links yet.</div> :
+      {!links.data ? (links.error ? null : <Skeleton rows={2} h={48} />) : links.data.length === 0 ? <div class="empty">No shared links yet.</div> :
         <div>{links.data.map((l) => <div key={l.slug} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{l.name}</div><div class="sub">Created {timeAgo(l.inserted_at)}{l.password_protected ? ' · password protected' : ''}</div></div>
           <button class="btn btn-sm" onClick={() => navigator.clipboard?.writeText(l.url).then(() => toast('Link copied'))}><Icon name="copy" size={14} />Copy link</button>
           <ConfirmButton label="Delete" title="Delete this link?" body="People using it lose access." confirmLabel="Delete link" onConfirm={() => api.deleteSharedLink(site.domain, l.slug).then(links.refresh)} /></div>)}</div>}

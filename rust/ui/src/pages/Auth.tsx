@@ -78,7 +78,7 @@ function PasswordField({ value, onInput, label = 'Password' }: { value: string; 
 export function Register() {
   const cfg = useResource(() => auth.config().catch(() => null), []);
   const invited = new URLSearchParams(location.search).has('invitation_id');
-  if (cfg.data && (cfg.data.registration === 'closed' || (cfg.data.registration === 'invite_only' && !invited))) return <Shell title="Registration closed"><H t="Registration is closed" sub={cfg.data.registration === 'invite_only' ? 'This server only takes new accounts by invitation. Ask a site owner to invite you.' : 'This server isn’t taking new accounts.'} /><Link class="btn btn-lg" href="/login" style={{ textDecoration: 'none' }}>Sign in</Link></Shell>;
+  if (cfg.data && !cfg.data.first_launch && (cfg.data.registration === 'closed' || (cfg.data.registration === 'invite_only' && !invited))) return <Shell title="Registration closed"><H t="Registration is closed" sub={cfg.data.registration === 'invite_only' ? 'This server only takes new accounts by invitation. Ask a site owner to invite you.' : 'This server isn’t taking new accounts.'} /><Link class="btn btn-lg" href="/login" style={{ textDecoration: 'none' }}>Sign in</Link></Shell>;
   return <RegisterForm firstLaunch={!!cfg.data?.first_launch} />;
 }
 function RegisterForm({ firstLaunch }: { firstLaunch: boolean }) {

@@ -66,7 +66,7 @@ function Security({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
     </section>
     <Card title="Login sessions" desc="Devices that are signed in to your account." action={<button class="btn btn-sm" onClick={() => auth.logoutOthers().then(() => { sessions.refresh(); toast('Other sessions signed out'); })}>Log out other sessions</button>}>
       <ErrorNote error={sessions.error} />
-      {!sessions.data ? <Skeleton rows={2} h={48} /> : <div>{sessions.data.map((s) => <div key={s.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{s.device}</div><div class="sub">{[s.location, s.current ? 'active now' : timeAgo(s.last_used_at)].filter(Boolean).join(' · ')}</div></div>{s.current && <span class="badge badge-good">This device</span>}</div>)}</div>}
+      {!sessions.data ? (sessions.error ? null : <Skeleton rows={2} h={48} />) : <div>{sessions.data.map((s) => <div key={s.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{s.device}</div><div class="sub">{[s.location, s.current ? 'active now' : timeAgo(s.last_used_at)].filter(Boolean).join(' · ')}</div></div>{s.current && <span class="badge badge-good">This device</span>}</div>)}</div>}
     </Card>
     {dlg === 'email' && <PwDialog title="Change email" fields={[['email', 'New email', 'email']]} onClose={() => setDlg(null)} submit={(v) => auth.changeEmail(v.email, v.password).then(refreshMe)} done="Email changed. Check your inbox for the verification code." />}
     {dlg === 'password' && <PwDialog title="Change password" fields={[['new', 'New password', 'password']]} onClose={() => setDlg(null)} submit={(v) => auth.changePassword(v.password, v.new)} done="Password changed." />}
@@ -123,7 +123,7 @@ function ApiKeys() {
     {fresh && <div class="notice notice-accent" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}><strong>Copy this key now. It won't be shown again.</strong>
       <div class="row-flex"><code class="code" style={{ flex: 1, padding: '10px 12px', background: 'var(--card)', color: 'var(--ink)', border: '1px solid var(--line)' }}>{fresh}</code><button class="btn btn-sm" onClick={() => navigator.clipboard?.writeText(fresh).then(() => toast('Copied'))}>Copy</button></div></div>}
     <ErrorNote error={keys.error} />
-    {!keys.data ? <Skeleton rows={2} h={48} /> : keys.data.length === 0 ? <div class="empty">No API keys yet.</div> :
+    {!keys.data ? (keys.error ? null : <Skeleton rows={2} h={48} />) : keys.data.length === 0 ? <div class="empty">No API keys yet.</div> :
       <div>{keys.data.map((k) => <div key={k.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{k.name}</div><div class="sub" style={{ fontFamily: 'var(--mono)' }}>{k.key_prefix}…</div></div>
         <span class="muted" style={{ fontSize: 13 }}>Created {timeAgo(k.inserted_at)} · used {timeAgo(k.last_used_at)}</span>
         <ConfirmButton label="Revoke" title="Revoke this key?" body={<>Anything using “{k.name}” stops working right away.</>} confirmLabel="Revoke key" onConfirm={() => auth.deleteApiKey(k.id).then(keys.refresh)} /></div>)}</div>}
@@ -161,7 +161,7 @@ function Team({ me }: { me: Me }) {
     </Card>
     <Card title="Team members" desc="Members see every site in the team. Admins can manage settings and people." action={canManage && <button class="btn btn-primary" onClick={() => setInviting(true)}>Invite member</button>}>
       <ErrorNote error={members.error} />
-      {!members.data ? <Skeleton rows={3} h={48} /> : <div>
+      {!members.data ? (members.error ? null : <Skeleton rows={3} h={48} />) : <div>
         {members.data.members.map((m) => <div key={m.user_id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{m.name || m.email}{m.user_id === me.id ? ' (you)' : ''}</div><div class="sub">{m.email}</div></div>
           {m.role === 'owner' || !canManage ? <span class="badge" style={{ textTransform: 'capitalize' }}>{m.role}</span> : <>
             <select class="select" aria-label={`Role for ${m.email}`} value={m.role} onChange={(e) => teams.updateMember(team.identifier, m.user_id, (e.target as HTMLSelectElement).value as Role).then(members.refresh).catch((x) => toast(x.message))} style={{ width: 120, height: 32 }}>{TEAM_ROLES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}</select>

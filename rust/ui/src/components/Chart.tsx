@@ -10,7 +10,7 @@ export function Chart({ points, fmt, label, compare, height = 260, lowerIsBetter
   const n = points.length;
   const vals = points.map((p) => p.value ?? 0);
   const prevs = points.map((p) => p.prev ?? null);
-  const hi = Math.max(1e-9, ...vals, ...(compare ? prevs.filter((x): x is number => x != null) : []));
+  const hi = Math.max(4, ...vals, ...(compare ? prevs.filter((x): x is number => x != null) : []));
   const top = niceTop(hi);
   const H = 240;
   const X = (i: number) => (n <= 1 ? 500 : (i / (n - 1)) * 1000);
@@ -21,7 +21,9 @@ export function Chart({ points, fmt, label, compare, height = 260, lowerIsBetter
     return d.trim();
   };
   const lineD = line(points.map((p) => p.value));
-  const areaD = lineD ? `${lineD} L${X(n - 1)} ${H} L${X(0)} ${H} Z` : '';
+  const firstI = points.findIndex((p) => p.value != null);
+  let lastI = n - 1; while (lastI > 0 && points[lastI].value == null) lastI--;
+  const areaD = lineD && !points.slice(firstI, lastI + 1).some((p) => p.value == null) ? `${lineD} L${X(lastI)} ${H} L${X(firstI)} ${H} Z` : '';
   const prevD = compare ? line(prevs) : '';
   const xn = Math.min(n, 6);
   const xTicks = Array.from({ length: xn }, (_, j) => points[Math.round((j * (n - 1)) / Math.max(1, xn - 1))]?.label ?? '');

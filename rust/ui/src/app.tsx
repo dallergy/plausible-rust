@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { auth, setCsrf, type Me } from './lib/api';
 import { match, navigate, useLocation } from './lib/router';
-import { setTheme } from './lib/theme';
+import { setTheme, themeForcedByUrl } from './lib/theme';
 import { Toaster } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
 import { Sites } from './pages/Sites';
@@ -15,7 +15,7 @@ const initialsOf = (m?: Me | null) => (m?.name || m?.email || '?').split(/[\s@.]
 export function App() {
   const { path } = useLocation();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); if (m.theme) setTheme(m.theme); }).catch(() => setMe(null));
+  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); if (m.theme && !themeForcedByUrl) setTheme(m.theme); }).catch(() => setMe(null));
   useEffect(() => { loadMe(); }, []);
 
   const isPublic = PUBLIC.includes(path);

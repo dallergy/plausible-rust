@@ -79,8 +79,10 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
   return <label class="field">{label}{children}{error ? <span class="error">{error}</span> : hint && <span class="hint">{hint}</span>}</label>;
 }
 
-export function ErrorNote({ error }: { error?: Error | null }) {
-  return error ? <div class="notice notice-error" role="alert">{error.message}</div> : null;
+export function ErrorNote({ error, notFound }: { error?: Error | null; notFound?: string }) {
+  if (!error) return null;
+  if (notFound && (error as { status?: number }).status === 404) return <div class="notice">{notFound}</div>;
+  return <div class="notice notice-error" role="alert">{error.message}</div>;
 }
 export function Skeleton({ h = 38, rows = 1 }: { h?: number; rows?: number }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{Array.from({ length: rows }, (_, i) => <div key={i} class="skeleton" style={{ height: h }} />)}</div>;

@@ -3,7 +3,7 @@ import { share, sites as sitesApi, stats, type Metric, type Site, type StatsQuer
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
 import { useInterval, useOutsideClose, useResource } from '../lib/hooks';
-import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, windowParam, windows, type Filter, type RangeKey } from '../lib/query';
+import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, windowParam, windows, type Filter, type RangeKey } from '../lib/query';
 import { Chart, type Point } from '../components/Chart';
 import { Dialog, ErrorNote, Icon, Skeleton, TopBar } from '../components/ui';
 import { Conversions } from './Conversions';
@@ -57,9 +57,11 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
     let prev: typeof cur = [];
     if (compare && win) prev = await stats.timeseries({ ...q, period: 'custom', date: windowParam(win.prev) }, metric, interval).catch(() => []);
     const style = interval === 'month' ? 'month' : interval === 'hour' ? (range === 'day' ? 'minute' : 'hour') : interval === 'minute' ? 'minute' : 'day';
+    const now = nowIn(tz);
     return cur.map((r, i) => ({
       label: (interval === 'week' ? 'Week of ' : '') + fmtDate(String(r.date), style as 'day'),
-      value: r[metric] == null ? null : Number(r[metric]),
+      // Buckets that start in the future have no data yet: leave a gap instead of a drop to zero.
+      value: r[metric] == null || String(r.date) > now ? null : Number(r[metric]),
       prev: prev[i] && prev[i][metric] != null ? Number(prev[i][metric]) : null,
       prevLabel: prev[i] ? (interval === 'week' ? 'Week of ' : '') + fmtDate(String(prev[i].date), style as 'day') : '',
     }));
@@ -115,7 +117,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
               {agg.loading && !agg.data ? <span class="skeleton" style={{ height: 30, width: 90 }} /> :
                 <span class="num display" style={{ fontSize: 28, lineHeight: 1.1, fontWeight: 600 }}>{v ? d.fmt(Number(v.value)) : '—'}</span>}
               {compare && <span class="num" style={{ fontSize: 12.5, fontWeight: 500, color: ch == null ? 'var(--muted)' : ch === 0 ? 'var(--muted)' : good ? 'var(--good)' : 'var(--bad)' }}>
-                {ch == null ? 'No comparison' : `${ch > 0 ? '↑' : ch < 0 ? '↓' : ''} ${Math.abs(ch).toFixed(d.key === 'bounce_rate' ? 0 : 1)}${d.key === 'bounce_rate' ? ' pts' : '%'}`} <span style={{ color: 'var(--muted)', fontWeight: 400 }}>vs prev.</span></span>}
+                {ch == null ? 'No previous data' : <>{`${ch > 0 ? '↑' : ch < 0 ? '↓' : ''} ${Math.abs(ch).toFixed(d.key === 'bounce_rate' ? 0 : 1)}${d.key === 'bounce_rate' ? ' pts' : '%'}`} <span style={{ color: 'var(--muted)', fontWeight: 400 }}>vs prev.</span></>}</span>}
               <span style={{ position: 'absolute', left: 20, right: 20, bottom: 0, height: 2, borderRadius: 2, background: metric === d.key ? 'var(--accent)' : 'transparent' }} />
             </button>;
           })}
@@ -249,7 +251,7 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
     </div>
     <div class="col-head"><span style={{ flex: 1 }}>{col}</span><span style={{ width: 76, textAlign: 'right' }}>Visitors</span><span style={{ width: 56, textAlign: 'right' }}>%</span></div>
     <ErrorNote error={data.error} />
-    {data.loading && !data.data ? <Skeleton rows={6} /> : rows.length === 0 ? <div class="empty">No data yet</div> :
+    {data.loading && !data.data ? (data.error ? null : <Skeleton rows={6} />) : rows.length === 0 ? <div class="empty">No data yet</div> :
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {rows.map((r, i) => {
           const raw = String(r[propName(property)] ?? ''); const v = Number(r.visitors) || 0;

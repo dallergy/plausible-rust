@@ -13,6 +13,8 @@ Needed beyond CE v1: `period=realtime|all`, `interval=minute|hour|week`, propert
 ## Sites
 `GET /api/sites?stats=24h` returns `[{domain, timezone, role, pinned, visitors_24h, change, series[24]}]`. There is also `POST /api/sites`, and `GET|PUT|DELETE /api/sites/:domain`.
 Under `/api/sites/:domain/`: `pin`, `goals`, `funnels[/:id?period=]`, `custom-props`, `shared-links`, `members`, `members/invitations`, `shields/{ip,country,page,hostname}`, `email-reports`, `integrations/gsc`, `plugin-tokens`, `reset-stats` and `transfer`.
+
+Wanted, not on the server yet: `GET /api/stats/:domain/suggestions/prop_key?period=&date=&auth=` returning `[{value, label}]` (CE shape). The Properties tab uses it when the site has no property allowlist, so keys seen in the data still show, as in CE. Without it the tab shows "No custom properties yet".
 Invitations: `GET /api/sites/invitations`, and `POST .../:id/accept|reject`.
 
 ## Imports and exports (shapes agreed with the import thread)

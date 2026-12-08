@@ -87,10 +87,11 @@ function AddSite({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
   const [tz, setTz] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<{ script_url?: string } | null>(null);
   const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
   const create = async () => {
     setBusy(true); setErr(null);
-    try { await api.create({ domain: clean, timezone: tz }); onCreated(); setStep(2); }
+    try { const s = await api.create({ domain: clean, timezone: tz }); let url: string | undefined = (s?.installation?.script_url as string | undefined) || undefined; if (!url) { try { url = ((await api.get(clean)).installation?.script_url as string | undefined) || undefined; } catch { /* fall back to the domain snippet */ } } setCreated({ script_url: url }); onCreated(); setStep(2); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   return <Dialog title={step === 1 ? 'Add a website' : step === 2 ? 'Install the script' : 'Waiting for the first pageview'} onClose={onClose}
@@ -108,8 +109,8 @@ function AddSite({ onClose, onCreated }: { onClose: () => void; onCreated: () =>
       </>}
       {step === 2 && <>
         <p class="muted" style={{ margin: 0 }}>Paste this in the &lt;head&gt; of every page on {clean}. Extras like outbound links can be turned on later in site settings.</p>
-        <div class="code">{snippet(clean, {})}</div>
-        <div><button class="btn btn-sm" onClick={() => navigator.clipboard?.writeText(snippet(clean, {})).then(() => toast('Snippet copied'))}><Icon name="copy" size={14} />Copy snippet</button></div>
+        <div class="code">{snippet(clean, created || {})}</div>
+        <div><button class="btn btn-sm" onClick={() => navigator.clipboard?.writeText(snippet(clean, created || {})).then(() => toast('Snippet copied'))}><Icon name="copy" size={14} />Copy snippet</button></div>
       </>}
       {step === 3 && <>
         <p class="muted" style={{ margin: 0 }}>Open {clean} in another tab. Your dashboard fills in as soon as a visit arrives.</p>

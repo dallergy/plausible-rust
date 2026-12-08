@@ -120,6 +120,8 @@ export const sites = {
   deleteFunnel: (d: string, id: number) => del(s(d) + `/funnels/${id}`),
   funnelResult: (d: string, id: number, period: Record<string, string>) => get<FunnelResult>(s(d) + `/funnels/${id}` + qs(period)),
   props: (d: string) => get<string[]>(s(d) + '/custom-props'),
+  /** Property keys seen in the period (CE: /api/stats/:domain/suggestions/prop_key). Used when no allowlist is set. */
+  propKeysSeen: (d: string, q: Record<string, string | undefined>) => get<{ value: string; label: string }[]>(`/api/stats/${enc(d)}/suggestions/prop_key` + qs(q)).then((r) => r.map((x) => x.value)),
   addProp: (d: string, prop: string) => post(s(d) + '/custom-props', { prop }),
   deleteProp: (d: string, key: string) => del(s(d) + `/custom-props/${enc(key)}`),
   sharedLinks: (d: string) => get<SharedLink[]>(s(d) + '/shared-links'),

@@ -16,7 +16,7 @@ export function GoalsSection({ domain }: { domain: string }) {
     api.addGoal(domain, b).then(() => { setAdding(false); setValue(''); goals.refresh(); }).catch((x) => setErr(x.message)); };
   return <Card title="Goals" desc="Pageviews and custom events you count as conversions." action={<button class="btn btn-primary" onClick={() => setAdding(true)}>Add goal</button>}>
     <ErrorNote error={goals.error} />
-    {!goals.data ? <Skeleton rows={3} h={48} /> : goals.data.length === 0 ? <div class="empty">No goals yet. Add a pageview or a custom event to start counting conversions.</div> :
+    {!goals.data ? (goals.error ? null : <Skeleton rows={3} h={48} />) : goals.data.length === 0 ? <div class="empty">No goals yet. Add a pageview or a custom event to start counting conversions.</div> :
       <div>{goals.data.map((g) => <div key={g.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{goalName(g)}</div><div class="sub">{g.page_path ? 'Pageview' : g.currency ? `Custom event · revenue in ${g.currency}` : 'Custom event'}</div></div>
         <span class="badge">{g.page_path ? 'Pageview' : g.currency ? 'Revenue' : 'Event'}</span>
         <ConfirmButton label="Delete" title={`Delete “${goalName(g)}”?`} body="Its conversions stop showing on the dashboard. Funnels using it are removed too." confirmLabel="Delete goal" onConfirm={() => api.deleteGoal(domain, g.id).then(goals.refresh)} /></div>)}</div>}
@@ -39,7 +39,7 @@ export function FunnelsSection({ domain }: { domain: string }) {
   return <Card title="Funnels" desc="Ordered goals that show where visitors drop off. 2 to 8 steps." action={<button class="btn btn-primary" disabled={(goals.data?.length ?? 0) < 2} onClick={() => setAdding(true)}>New funnel</button>}>
     <ErrorNote error={funnels.error} />
     {goals.data && goals.data.length < 2 && <div class="notice notice-accent">You need at least two goals to make a funnel.</div>}
-    {!funnels.data ? <Skeleton rows={2} h={48} /> : funnels.data.length === 0 ? <div class="empty">No funnels yet.</div> :
+    {!funnels.data ? (funnels.error ? null : <Skeleton rows={2} h={48} />) : funnels.data.length === 0 ? <div class="empty">No funnels yet.</div> :
       <div>{funnels.data.map((f) => <div key={f.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{f.name}</div><div class="sub">{f.steps.map((s) => s.display_name || s.name || s.event_name || (s.page_path ? `Visit ${s.page_path}` : 'Goal')).join(' → ')}</div></div>
         <span class="badge">{f.steps.length} steps</span>
         <ConfirmButton label="Delete" title={`Delete “${f.name}”?`} body="The funnel is removed from the dashboard. Its goals stay." confirmLabel="Delete funnel" onConfirm={() => api.deleteFunnel(domain, f.id).then(funnels.refresh)} /></div>)}</div>}
@@ -65,7 +65,7 @@ export function PropsSection({ domain }: { domain: string }) {
       <input class="input" aria-label="Property key" placeholder="author" value={key} onInput={(e) => setKey((e.target as HTMLInputElement).value)} style={{ flex: '1 1 240px', width: 'auto' }} />
       <button class="btn btn-primary" disabled={!key.trim()}>Add property</button></form>
     <ErrorNote error={props.error} />
-    {!props.data ? <Skeleton rows={2} h={48} /> : props.data.length === 0 ? <div class="empty">No properties yet.</div> :
+    {!props.data ? (props.error ? null : <Skeleton rows={2} h={48} />) : props.data.length === 0 ? <div class="empty">No properties yet.</div> :
       <div>{props.data.map((p) => <div key={p} class="list-row"><div class="main" style={{ fontFamily: 'var(--mono)', fontSize: 13 }}>{p}</div>
         <ConfirmButton label="Remove" title={`Remove “${p}”?`} body="It stops showing on the dashboard. Data already collected is kept." confirmLabel="Remove" onConfirm={() => api.deleteProp(domain, p).then(props.refresh)} /></div>)}</div>}
   </Card>;
@@ -84,7 +84,7 @@ export function IntegrationsSection({ domain }: { domain: string }) {
     <Card title="Plugins API tokens" desc="Tokens for the WordPress plugin and other integrations." action={<button class="btn btn-primary" onClick={() => api.addPluginToken(domain, 'WordPress').then((r) => { setFresh(r.token); tokens.refresh(); }).catch((x) => toast(x.message))}>New token</button>}>
       {fresh && <div class="notice notice-accent"><strong>Copy this token now. It won't be shown again.</strong><code style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>{fresh}</code></div>}
       <ErrorNote error={tokens.error} />
-      {!tokens.data ? <Skeleton rows={1} h={48} /> : tokens.data.length === 0 ? <div class="empty">No tokens yet.</div> :
+      {!tokens.data ? (tokens.error ? null : <Skeleton rows={1} h={48} />) : tokens.data.length === 0 ? <div class="empty">No tokens yet.</div> :
         <div>{tokens.data.map((t) => <div key={t.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{t.description}</div><div class="sub">…{t.hint} · created {timeAgo(t.inserted_at)} · used {timeAgo(t.last_used_at)}</div></div>
           <ConfirmButton label="Revoke" title="Revoke this token?" body="The plugin using it stops working." confirmLabel="Revoke" onConfirm={() => api.deletePluginToken(domain, t.id).then(tokens.refresh)} /></div>)}</div>}
     </Card>
@@ -151,7 +151,7 @@ export function ShieldsSection({ domain }: { domain: string }) {
       <input class="input" aria-label="Description" placeholder="Note (optional)" value={desc} onInput={(e) => setDesc((e.target as HTMLInputElement).value)} style={{ flex: '1 1 200px', width: 'auto' }} />
       <button class="btn btn-primary">Add rule</button></form>
     <ErrorNote error={rules.error} />
-    {!rules.data ? <Skeleton rows={2} h={48} /> : rules.data.length === 0 ? <div class="empty">No {def[1].toLowerCase()} blocked.</div> :
+    {!rules.data ? (rules.error ? null : <Skeleton rows={2} h={48} />) : rules.data.length === 0 ? <div class="empty">No {def[1].toLowerCase()} blocked.</div> :
       <div>{rules.data.map((r) => <div key={r.id} class="list-row"><div class="main"><div style={{ fontWeight: 500, fontFamily: kind === 'country' ? undefined : 'var(--mono)', fontSize: 13 }}>{shieldValue(r)}</div>{r.description && <div class="sub">{r.description}</div>}</div>
         <ConfirmButton label="Remove" title="Remove this rule?" body={<>Traffic matching <strong>{shieldValue(r)}</strong> is counted again from now on.</>} confirmLabel="Remove rule" onConfirm={() => api.deleteShield(domain, kind, r.id).then(rules.refresh)} /></div>)}</div>}
   </Card>;
@@ -198,8 +198,8 @@ export function ImportsSection({ domain }: { domain: string }) {
     {picking && <Ga4Picker domain={domain} onClose={() => { setPicking(false); history.replaceState(null, '', location.pathname); }}
       onStarted={(r) => { toast(r.clamped ? 'Import started. Dates that overlap your native stats were left out.' : 'Import started'); imports.refresh(); }} onError={(x) => setErr(importError(x))} />}
     <Card title="Existing imports" desc="Delete an import to remove only its rows. Use the Imported data switch on the dashboard to show or hide them.">
-      <ErrorNote error={imports.error} />
-      {!imports.data ? <Skeleton rows={2} h={52} /> : imports.data.length === 0 ? <div class="empty">No imports yet.</div> :
+      <ErrorNote error={imports.error} notFound="This server doesn't list imports yet." />
+      {!imports.data ? (imports.error ? null : <Skeleton rows={2} h={52} />) : imports.data.length === 0 ? <div class="empty">No imports yet.</div> :
         <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 640 }}>
           <div class="col-head" style={{ padding: '0 12px 8px' }}><span style={{ flex: 1 }}>Source</span><span style={{ width: 210 }}>Date range</span><span style={{ width: 90, textAlign: 'right' }}>Pageviews</span><span style={{ width: 140 }}>Status</span><span style={{ width: 60 }} /></div>
           {imports.data.map((i) => <div key={i.id} class="list-row" style={{ flexWrap: 'nowrap' }}>
@@ -232,7 +232,7 @@ function Ga4Picker({ domain, onClose, onStarted, onError }: { domain: string; on
     <button class="btn btn-primary" disabled={!pick || busy} onClick={() => { setBusy(true); api.ga4Import(domain, pick).then((r) => { onStarted(r); onClose(); }).catch((x) => { onError(x); onClose(); }); }}>{busy ? 'Starting…' : 'Start import'}</button></>}>
     <div class="dialog-body">
       <p class="muted" style={{ margin: 0 }}>Pick the property that tracked {domain}. We import every day it has data, up to your first native pageview.</p>
-      {!props.data ? <Skeleton rows={3} h={40} /> : props.data.accounts.length === 0 ? <div class="empty">This Google account has no GA4 properties.</div> :
+      {!props.data ? (props.error ? null : <Skeleton rows={3} h={40} />) : props.data.accounts.length === 0 ? <div class="empty">This Google account has no GA4 properties.</div> :
         <div role="radiogroup" aria-label="GA4 property" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 360, overflowY: 'auto' }}>
           {props.data.accounts.map((a) => <div key={a.name}><div class="col-head" style={{ padding: '0 4px 6px' }}>{a.name}</div>
             {a.properties.map((p) => <label key={p.id} class="menu-item" style={{ cursor: 'pointer', justifyContent: 'flex-start' }}>

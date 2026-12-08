@@ -76,3 +76,11 @@ export function parseFilters(s: string | null): Filter[] {
   if (!s) return [];
   return s.split(/(?<!\\);/).map((p) => { const m = p.match(/^([a-z_:A-Z0-9.\-]+?)(==|!=)(.*)$/); return m ? { key: m[1], op: m[2] as Filter['op'], value: m[3].replace(/\;/g, ';') } : null; }).filter(Boolean) as Filter[];
 }
+
+/** Current wall-clock time in `tz` as "YYYY-MM-DD HH:MM:SS", comparable with timeseries labels. */
+export function nowIn(tz: string): string {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+  } catch { return new Date().toISOString().slice(0, 19).replace('T', ' '); }
+}

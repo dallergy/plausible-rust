@@ -14,7 +14,9 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
   const [funnelId, setFunnelId] = useState<number | null>(null);
   const qk = JSON.stringify(ctx.q);
   const goals = useResource(() => tab === 'goals' ? stats.breakdown(ctx.q, 'event:goal', ['visitors', 'events', 'conversion_rate'], 20) : Promise.resolve(undefined), [qk, tab]);
-  const propKeys = useResource(() => ctx.shared ? Promise.resolve([] as string[]) : sitesApi.props(ctx.domain).catch(() => [] as string[]), [ctx.domain]);
+  const propKeys = useResource(() => ctx.shared ? Promise.resolve([] as string[]) : sitesApi.props(ctx.domain).catch(() => [] as string[])
+    // Like CE: with no allowlist, list the keys that appear in the data.
+    .then((keys) => keys.length ? keys : sitesApi.propKeysSeen(ctx.domain, { period: ctx.q.period, date: ctx.q.date, auth: ctx.q.auth }).catch(() => [] as string[])), [ctx.domain, qk]);
   const key = prop || propKeys.data?.[0] || '';
   const props = useResource(() => tab === 'props' && key ? stats.breakdown(ctx.q, 'event:props:' + key, ['visitors', 'events', 'conversion_rate'], 20) : Promise.resolve(undefined), [qk, tab, key]);
   const funnels = useResource(() => ctx.shared ? Promise.resolve([]) : sitesApi.funnels(ctx.domain).catch(() => []), [ctx.domain]);
@@ -41,7 +43,7 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
     {tab !== 'funnels' && <>
       <ErrorNote error={listRes.error} />
       {tab === 'props' && propKeys.data && propKeys.data.length === 0 ? <Empty text="No custom properties yet." link={ctx.shared ? undefined : settings + 'properties'} linkText="Add a property" /> :
-        listRes.loading && !listRes.data ? <Skeleton rows={4} /> : rows.length === 0 ? <Empty text={tab === 'goals' ? 'No goal conversions in this period.' : 'No values in this period.'} link={tab === 'goals' && !ctx.shared ? settings + 'goals' : undefined} linkText="Set up goals" /> :
+        listRes.loading && !listRes.data ? (listRes.error ? null : <Skeleton rows={4} />) : rows.length === 0 ? <Empty text={tab === 'goals' ? 'No goal conversions in this period.' : 'No values in this period.'} link={tab === 'goals' && !ctx.shared ? settings + 'goals' : undefined} linkText="Set up goals" /> :
         <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 520 }}>
           <div class="col-head"><span style={{ flex: 1 }}>{tab === 'goals' ? 'Goal' : key}</span><span style={{ width: 96, textAlign: 'right' }}>Uniques</span><span style={{ width: 96, textAlign: 'right' }}>Total</span>{rows.some((r) => r.total_revenue != null) && <span style={{ width: 110, textAlign: 'right' }}>Revenue</span>}<span style={{ width: 72, textAlign: 'right' }}>CR</span></div>
           {rows.map((r, i) => <button key={i} class="bar-row" style={{ height: 40 }} onClick={() => ctx.addFilter({ key: tab === 'goals' ? 'event:goal' : 'event:props:' + key, op: '==', value: String(r[nameKey] ?? '') })}>
@@ -58,7 +60,7 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
     {tab === 'funnels' && <>
       <ErrorNote error={funnel.error} />
       {funnels.data && funnels.data.length === 0 ? <Empty text="No funnels yet. A funnel shows where visitors drop off between goals." link={ctx.shared ? undefined : settings + 'funnels'} linkText="Create a funnel" /> :
-        !funnel.data ? <Skeleton h={180} /> :
+        !funnel.data ? (funnel.error ? null : <Skeleton h={180} />) :
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
           {funnel.data.steps.map((s, i) => {
             const first = funnel.data!.steps[0].visitors || 1;

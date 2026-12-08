@@ -122,7 +122,7 @@ h1, h2, h3 { margin: 0; }
 .empty { padding: 40px 12px; text-align: center; color: var(--muted); }
 .skeleton { background: linear-gradient(90deg, var(--line2), var(--chip), var(--line2)); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 8px; }
 @keyframes sk { to { background-position: -200% 0; } }
-.code { background: var(--code); color: var(--code-ink); border-radius: 12px; padding: 14px 16px; font: 12.5px/1.7 var(--mono); overflow-x: auto; white-space: pre; }
+.code { background: var(--code); color: var(--code-ink); border-radius: 12px; padding: 14px 16px; font: 12.5px/1.7 var(--mono); overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; }
 .notice-error { background: var(--bad-soft); color: var(--bad); }
 .notice-accent { background: var(--soft); color: var(--accent-ink); }
