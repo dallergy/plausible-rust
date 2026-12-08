@@ -1,6 +1,7 @@
 //! Postgres access: pool, migrations, partitions, salts, site cache and the batched writer.
 
 pub mod copy;
+pub mod jobs;
 pub mod writer;
 
 use std::time::Duration;
@@ -39,10 +40,68 @@ pub async fn connect(url: &str, max_connections: u32) -> anyhow::Result<PgPool> 
     Ok(pool)
 }
 
+/// Runs our migrations. Migration 0001 is Plausible CE's own Postgres schema; when we start
+/// on a database that CE already created (it has `users` but no `_sqlx_migrations` row 1),
+/// 0001 is recorded as applied without running, so CE data is adopted in place.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
-    sqlx::migrate!("./migrations").run(pool).await?;
+    let migrator = sqlx::migrate!("./migrations");
+    adopt_ce_database(pool, &migrator).await?;
+    migrator.run(pool).await?;
     Ok(())
 }
+
+async fn adopt_ce_database(
+    pool: &PgPool,
+    migrator: &sqlx::migrate::Migrator,
+) -> anyhow::Result<()> {
+    let has_users: bool = sqlx::query_scalar("SELECT to_regclass('public.users') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !has_users {
+        return Ok(());
+    }
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL)",
+    )
+    .execute(pool)
+    .await?;
+    let Some(m) = migrator.iter().find(|m| m.version == 1) else {
+        return Ok(());
+    };
+    let res = sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+         VALUES ($1, $2, true, $3, 0) ON CONFLICT (version) DO NOTHING",
+    )
+    .bind(m.version)
+    .bind(&*m.description)
+    .bind(&*m.checksum)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 1 {
+        let ce_version: Option<i64> =
+            sqlx::query_scalar("SELECT max(version) FROM schema_migrations")
+                .fetch_one(pool)
+                .await?;
+        tracing::info!(?ce_version, "adopted an existing Plausible CE database");
+        if ce_version.unwrap_or(0) < CE_SCHEMA_VERSION {
+            tracing::warn!(
+                ?ce_version,
+                expected = CE_SCHEMA_VERSION,
+                "this CE database is older than the schema we target; upgrade CE first or expect missing columns"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Newest CE (Ecto) migration that migration 0001 corresponds to.
+pub const CE_SCHEMA_VERSION: i64 = 20251211110619;
 
 /// Ensures partitions exist for last month through `months_ahead` months ahead.
 pub async fn ensure_partitions(pool: &PgPool, months_ahead: i32) -> anyhow::Result<()> {
@@ -67,13 +126,23 @@ pub async fn load_sites(pool: &PgPool) -> anyhow::Result<Vec<Site>> {
         .collect())
 }
 
-pub async fn create_site(pool: &PgPool, domain: &str, timezone: &str) -> anyhow::Result<Site> {
+/// Creates a site (or updates its timezone), owned by `team_id` when given.
+pub async fn create_site(
+    pool: &PgPool,
+    domain: &str,
+    timezone: &str,
+    team_id: Option<i64>,
+) -> anyhow::Result<Site> {
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO sites (domain, timezone) VALUES ($1, $2)
-         ON CONFLICT (domain) DO UPDATE SET timezone = EXCLUDED.timezone RETURNING id",
+        "INSERT INTO sites (domain, timezone, team_id, inserted_at, updated_at)
+         VALUES ($1, $2, $3, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')
+         ON CONFLICT (domain) DO UPDATE SET timezone = EXCLUDED.timezone,
+           team_id = COALESCE(sites.team_id, EXCLUDED.team_id), updated_at = EXCLUDED.updated_at
+         RETURNING id",
     )
     .bind(domain)
     .bind(timezone)
+    .bind(team_id)
     .fetch_one(pool)
     .await?;
     notify_sites_changed(pool).await?;
@@ -129,4 +198,49 @@ pub async fn rotate_and_fetch_salts(
     let mut it = rows.into_iter().map(|r| r.0);
     let current = it.next().expect("salt inserted above");
     Ok((current, it.next()))
+}
+
+/// Finds or creates a user with this email plus their personal team (CE: "My Personal Sites",
+/// role owner). Returns (user_id, team_id). The user has no password until they set one.
+pub async fn ensure_owner(pool: &PgPool, email: &str, name: &str) -> anyhow::Result<(i64, i64)> {
+    let mut tx = pool.begin().await?;
+    let user_id: i64 = sqlx::query_scalar(
+        "INSERT INTO users (email, name, inserted_at, updated_at, email_verified)
+         VALUES ($1, $2, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', true)
+         ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id",
+    )
+    .bind(email)
+    .bind(name)
+    .fetch_one(&mut *tx)
+    .await?;
+    let team_id: Option<i64> = sqlx::query_scalar(
+        "SELECT team_id FROM team_memberships WHERE user_id = $1 AND role = 'owner'
+         ORDER BY id LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let team_id = match team_id {
+        Some(t) => t,
+        None => {
+            let t: i64 = sqlx::query_scalar(
+                "INSERT INTO teams (name, inserted_at, updated_at)
+                 VALUES ('My Personal Sites', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')
+                 RETURNING id",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO team_memberships (role, user_id, team_id, inserted_at, updated_at)
+                 VALUES ('owner', $1, $2, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC')",
+            )
+            .bind(user_id)
+            .bind(t)
+            .execute(&mut *tx)
+            .await?;
+            t
+        }
+    };
+    tx.commit().await?;
+    Ok((user_id, team_id))
 }

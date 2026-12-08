@@ -1,29 +1,5 @@
--- Plausible Rust: Postgres-only schema.
--- Config tables use IF NOT EXISTS so an existing Plausible CE database can be adopted:
--- CE already has `sites`, `salts` and `api_keys` with these columns (plus more).
-
-CREATE TABLE IF NOT EXISTS sites (
-    id          bigserial PRIMARY KEY,
-    domain      text NOT NULL UNIQUE,
-    timezone    text NOT NULL DEFAULT 'Etc/UTC',
-    inserted_at timestamp NOT NULL DEFAULT now(),
-    updated_at  timestamp NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS salts (
-    id          bigserial PRIMARY KEY,
-    salt        bytea NOT NULL,
-    inserted_at timestamp NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS api_keys (
-    id          bigserial PRIMARY KEY,
-    name        text NOT NULL,
-    key_prefix  text NOT NULL,
-    key_hash    text NOT NULL UNIQUE,
-    inserted_at timestamp NOT NULL DEFAULT now(),
-    updated_at  timestamp NOT NULL DEFAULT now()
-);
+-- plausible-rs: event storage on Postgres, replacing CE's ClickHouse `events_v2` and
+-- `sessions_v2` tables. Config tables (sites, users, teams, ...) come from 0001.
 
 -- Raw events, monthly range partitions on `timestamp` (UTC, naive like upstream).
 CREATE TABLE events (

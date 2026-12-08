@@ -15,6 +15,7 @@ pub struct Config {
     pub ip_geolocation_db: Option<String>,
     pub persistent_cache_dir: std::path::PathBuf,
     pub admin_api_key: Option<String>,
+    pub admin_email: Option<String>,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -83,6 +84,7 @@ impl Config {
             persistent_cache_dir: non_empty("PERSISTENT_CACHE_DIR")
                 .unwrap_or_else(|| "/var/lib/plausible".into())
                 .into(),
+            admin_email: non_empty("ADMIN_EMAIL"),
             admin_api_key: std::env::var("ADMIN_API_KEY")
                 .ok()
                 .filter(|k| k.len() >= 32),

@@ -24,6 +24,7 @@ services:
       TRUST_CDN_COUNTRY_HEADER: ${TRUST_CDN_COUNTRY_HEADER:-false}
       SITES: ${SITES:-}
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       # Same names as Plausible CE (https://github.com/plausible/community-edition/wiki/configuration)
       BASE_URL: ${BASE_URL:-}
       MAXMIND_LICENSE_KEY: ${MAXMIND_LICENSE_KEY:-}

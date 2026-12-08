@@ -41,7 +41,7 @@ cargo build --release
 
 Env: `DATABASE_URL`, `SECRET_KEY_BASE`, `PORT` (8000), `LISTEN_IP` (0.0.0.0),
 `DATABASE_POOL_SIZE` (8), `WORKER_THREADS` (2), `SESSION_CACHE_SIZE` (60000),
-`SITES` (`domain[:timezone],...`, created on start), `ADMIN_API_KEY` (Stats API key, 32+ chars),
+`SITES` (`domain[:timezone],...`, created on start), `ADMIN_API_KEY` (Stats API key, 32+ chars), `ADMIN_EMAIL` (owner of those sites and that key),
 `TRUST_CDN_COUNTRY_HEADER` (record country from bunny.net / Cloudflare headers), and the
 Plausible CE names `BASE_URL`, `MAXMIND_LICENSE_KEY`, `MAXMIND_EDITION`, `IP_GEOLOCATION_DB`,
 `PERSISTENT_CACHE_DIR`. Other CE variables (mailer, Google, registration, TOTP) are accepted

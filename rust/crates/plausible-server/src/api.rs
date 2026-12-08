@@ -117,22 +117,31 @@ async fn authorize(
     let invalid = || {
         err(StatusCode::UNAUTHORIZED, "Invalid API key or site ID. Please make sure you're using a valid API key with access to the site you've requested.")
     };
-    if !auth::verify(&st.pool, &st.secret_key_base, key).await {
-        return Err(invalid());
-    }
     let domain = p.get("site_id").ok_or_else(|| {
         err(
             StatusCode::BAD_REQUEST,
             "Missing site ID. Please provide the required site_id parameter with your request.",
         )
     })?;
-    st.ingestor
+    let site = st
+        .ingestor
         .sites
         .read()
         .unwrap()
         .get(domain.as_str())
-        .cloned()
-        .ok_or_else(invalid)
+        .cloned();
+    let Some(site) = site else {
+        // CE answers the same for an unknown site as for a key without access.
+        return match auth::check_key_for_site(&st.pool, &st.secret_key_base, key, -1).await {
+            Ok(_) => Err(invalid()),
+            Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        };
+    };
+    match auth::check_key_for_site(&st.pool, &st.secret_key_base, key, site.id).await {
+        Ok(auth::KeyCheck::Ok) => Ok(site),
+        Ok(_) => Err(invalid()),
+        Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
 }
 
 async fn build_query(

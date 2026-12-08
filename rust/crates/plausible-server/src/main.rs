@@ -56,13 +56,16 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
                 .get(1)
                 .ok_or_else(|| anyhow::anyhow!("usage: create-site <domain> [timezone]"))?;
             let tz = args.get(2).map(String::as_str).unwrap_or("Etc/UTC");
-            let site = pl_db::create_site(&pool, domain, tz).await?;
+            let (_, team_id) = bootstrap_owner(&pool, &cfg).await?;
+            let site = pl_db::create_site(&pool, domain, tz, Some(team_id)).await?;
             println!("{}", serde_json::to_string(&site)?);
             return Ok(());
         }
         Some("create-api-key") => {
             let name = args.get(1).map(String::as_str).unwrap_or("default");
-            let key = auth::create_api_key(&pool, &cfg.secret_key_base, name).await?;
+            let (user_id, _) = bootstrap_owner(&pool, &cfg).await?;
+            let key =
+                auth::create_api_key(&pool, &cfg.secret_key_base, user_id, None, name).await?;
             println!("{key}");
             return Ok(());
         }
@@ -133,20 +136,46 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
 /// Container-friendly setup from env, idempotent on every start:
 /// `SITES="a.com:Asia/Kolkata,b.org"` creates sites; `ADMIN_API_KEY` registers a Stats API key.
 async fn bootstrap(pool: &pl_db::sqlx::PgPool, cfg: &config::Config) -> anyhow::Result<()> {
-    for entry in cfg
+    let entries: Vec<&str> = cfg
         .sites
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
+        .collect();
+    if entries.is_empty() && cfg.admin_api_key.is_none() {
+        return Ok(());
+    }
+    let (user_id, team_id) = bootstrap_owner(pool, cfg).await?;
+    for entry in entries {
         let (domain, tz) = entry.split_once(':').unwrap_or((entry, "Etc/UTC"));
-        pl_db::create_site(pool, domain.trim(), tz.trim()).await?;
+        pl_db::create_site(pool, domain.trim(), tz.trim(), Some(team_id)).await?;
         tracing::info!(domain, "site ready");
     }
     if let Some(key) = cfg.admin_api_key.as_deref() {
-        auth::ensure_api_key(pool, &cfg.secret_key_base, "admin", key).await?;
+        auth::ensure_api_key(pool, &cfg.secret_key_base, user_id, None, "admin", key).await?;
     }
     Ok(())
+}
+
+/// Owner for sites and keys made from env vars or the CLI: `ADMIN_EMAIL`, or else the first
+/// existing team owner, or else a passwordless `admin@localhost`. A passwordless owner can be
+/// claimed on first launch by registering with the same email (see accounts).
+async fn bootstrap_owner(
+    pool: &pl_db::sqlx::PgPool,
+    cfg: &config::Config,
+) -> anyhow::Result<(i64, i64)> {
+    if let Some(email) = cfg.admin_email.as_deref() {
+        return pl_db::ensure_owner(pool, email, "Admin").await;
+    }
+    let existing: Option<(i64, i64)> = pl_db::sqlx::query_as(
+        "SELECT user_id, team_id FROM team_memberships WHERE role = 'owner' ORDER BY id LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    match existing {
+        Some(x) => Ok(x),
+        None => pl_db::ensure_owner(pool, "admin@localhost", "Admin").await,
+    }
 }
 
 /// `plausible-rs healthcheck`: for container HEALTHCHECKs in images without curl.
