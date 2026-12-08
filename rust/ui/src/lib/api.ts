@@ -151,6 +151,12 @@ export const sites = {
   exportDownloadUrl: (d: string) => s(d) + '/exports/latest/download',
 };
 
+/* ---------- Shared dashboards ---------- */
+export const share = {
+  get: (domain: string, auth: string) => get<{ domain: string; timezone: string; public: boolean; shared_link?: { name: string; slug: string } | null; password_required: boolean }>(`/api/share/${enc(domain)}${qs({ auth })}`),
+  unlock: (slug: string, password: string) => post(`/api/share/${enc(slug)}/auth`, { password }),
+};
+
 /* ---------- Teams ---------- */
 export const teams = {
   update: (id: string, name: string) => put(`/api/teams/${enc(id)}`, { name }),

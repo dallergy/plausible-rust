@@ -48,7 +48,7 @@ function General({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) 
   const dirty = domain !== site.domain || tz !== site.timezone;
   const save = (e: Event) => { e.preventDefault(); setErr(null); api.update(site.domain, { domain, timezone: tz }).then((s) => { onSaved(s); toast('Saved'); }).catch((x) => setErr(x.message)); };
   const toggle = (k: string, v: boolean) => { const next = { ...ext, [k]: v }; setExt(next); api.updateTracker(site.domain, { installation_type: ext.installation_type || 'manual', ...next }).catch((x) => { toast(x.message); setExt(ext); }); };
-  const code = snippet(site.domain, ext);
+  const code = snippet(site.domain, { ...ext, script_url: site.installation?.script_url });
   return <>
     <Card title="Site details" desc="The domain you track and the time zone your reports use.">
       <form onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

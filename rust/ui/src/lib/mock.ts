@@ -129,6 +129,7 @@ async function handle(path: string, init: RequestInit = {}): Promise<Response> {
     return json({});
   }
 
+  if (seg[1] === 'share') { if (seg[3] === 'auth') { (state as Record<string, unknown>).unlocked = true; return json({}); } return json({ domain: seg[2], timezone: 'UTC', public: false, shared_link: { name: 'Investors', slug: p.get('auth') }, password_required: !(state as Record<string, unknown>).unlocked }); }
   if (url.pathname === '/api/v1/stats/realtime/visitors') return json(Math.round(38 * wave(Date.now() / 60000, 1)));
   if (url.pathname === '/api/v1/stats/aggregate') {
     const f = factor(p); const out: Record<string, { value: number; change?: number | null }> = {};

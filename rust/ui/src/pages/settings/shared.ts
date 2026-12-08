@@ -10,6 +10,7 @@ export const EXTENSIONS: [string, string, string, string][] = [
   ['pageview_props', 'Pageview properties', 'Custom properties on every pageview', 'pageview-props'],
 ];
 export function snippet(domain: string, ext: Record<string, unknown>) {
+  if (typeof ext.script_url === 'string' && ext.script_url) return `<script async src="${ext.script_url}"></script>\n<script>\n  window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};\n  plausible.init()\n</script>`;
   const parts = ['script', ...EXTENSIONS.filter(([k, , , f]) => ext[k] && f).map(([, , , f]) => f)];
   let s = `<script defer data-domain="${domain}" src="${location.origin}/js/${parts.join('.')}.js"></script>`;
   if (ext.track_404_pages || ext.tagged_events || ext.revenue_tracking || ext.pageview_props) s += `\n<script>window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments) }</script>`;

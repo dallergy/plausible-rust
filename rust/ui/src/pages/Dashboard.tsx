@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { sites as sitesApi, stats, type Metric, type Site, type StatsQuery } from '../lib/api';
+import { share, sites as sitesApi, stats, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
 import { useInterval, useOutsideClose, useResource } from '../lib/hooks';
@@ -23,7 +23,9 @@ export interface DashCtx { domain: string; q: StatsQuery; range: RangeKey; addFi
 export function Dashboard({ domain, initials, shared }: { domain: string; initials?: string; shared?: boolean }) {
   const { search } = useLocation();
   const authToken = search.get('auth') || undefined;
-  const site = useResource<Site>(() => shared ? Promise.resolve({ domain, timezone: 'UTC', public: true, role: 'viewer' } as Site) : sitesApi.get(domain), [domain]);
+  const site = useResource<Site & { password_required?: boolean; slug?: string }>(() => shared
+    ? share.get(domain, authToken || '').then((s) => ({ domain: s.domain, timezone: s.timezone, public: s.public, role: 'viewer', password_required: s.password_required, slug: s.shared_link?.slug || authToken } as Site & { password_required?: boolean; slug?: string }))
+    : sitesApi.get(domain), [domain]);
   const tz = site.data?.timezone || 'UTC';
   const range = (search.get('period') as RangeKey) || '30d';
   const custom = search.get('date')?.split(',') as [string, string] | undefined;
@@ -74,6 +76,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const ctx: DashCtx = { domain, q, range, addFilter, total, shared: !!shared };
   const rangeTitle = range === 'custom' && custom ? `${fmtDate(custom[0], 'long')} – ${fmtDate(custom[1], 'long')}` : RANGES.find((r) => r.key === range)?.title;
   const [customOpen, setCustomOpen] = useState(false);
+  if (shared && site.data?.password_required) return <Unlock domain={domain} slug={site.data.slug || ''} onDone={site.refresh} />;
 
   return <>
     <TopBar initials={shared ? undefined : initials}>
@@ -311,4 +314,16 @@ function DetailDialog({ ctx, property, title, col, onClose }: { ctx: DashCtx; pr
       </div>
     </div>
   </Dialog>;
+}
+
+function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone: () => void }) {
+  const [pw, setPw] = useState(''); const [err, setErr] = useState<string | null>(null);
+  return <div class="page" style={{ minHeight: '90vh', alignItems: 'center', justifyContent: 'center' }}>
+    <form class="card card-pad" style={{ width: '100%', maxWidth: 400 }} onSubmit={(e) => { e.preventDefault(); share.unlock(slug, pw).then(onDone).catch((x) => setErr(x.message)); }}>
+      <div class="logo" aria-hidden="true">p</div>
+      <div><h1 class="display" style={{ fontSize: 22, fontWeight: 600, marginBottom: 4 }}>{domain}</h1><p class="muted" style={{ margin: 0 }}>This dashboard is password protected.</p></div>
+      <label class="field">Password<input class="input" type="password" autoFocus required value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} />{err && <span class="error">{err}</span>}</label>
+      <button class="btn btn-primary btn-lg">View dashboard</button>
+    </form>
+  </div>;
 }
