@@ -34,6 +34,19 @@ pub fn routes() -> Router<AppState> {
         .route("/api/invitations", get(my_invitations))
         .route("/api/invitations/{invitation_id}/accept", post(accept))
         .route("/api/invitations/{invitation_id}/reject", post(reject))
+        .route("/api/sites/invitations", get(my_invitations))
+        .route(
+            "/api/sites/invitations/{invitation_id}/accept",
+            post(accept),
+        )
+        .route(
+            "/api/sites/invitations/{invitation_id}/reject",
+            post(reject),
+        )
+        .route(
+            "/api/sites/{domain}/members/invitations",
+            post(invite_guest),
+        )
         .route("/api/sites/{domain}/members", get(site_members))
         .route(
             "/api/sites/{domain}/members/{user_id}",

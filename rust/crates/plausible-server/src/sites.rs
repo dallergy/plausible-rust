@@ -79,6 +79,7 @@ pub fn routes() -> Router<AppState> {
             "/api/sites/{domain}/plugin-tokens/{id}",
             delete(delete_token),
         )
+        .route("/api/sites/{domain}/integrations/gsc", get(gsc_status))
 }
 
 const NOW: &str = "now() AT TIME ZONE 'UTC'";
@@ -828,10 +829,37 @@ async fn list_funnels(
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum Step {
+    Id(i64),
+    Obj { goal_id: i64 },
+}
+
+#[derive(Deserialize)]
+struct FunnelIn {
+    name: String,
+    /// Goal ids (or {goal_id}) in step order (CE: 2 to 8 steps).
+    steps: Vec<Step>,
+}
+
 struct FunnelBody {
     name: String,
-    /// Goal ids in step order (CE: 2 to 8 steps).
     steps: Vec<i64>,
+}
+
+impl From<FunnelIn> for FunnelBody {
+    fn from(f: FunnelIn) -> Self {
+        Self {
+            name: f.name,
+            steps: f
+                .steps
+                .into_iter()
+                .map(|s| match s {
+                    Step::Id(i) | Step::Obj { goal_id: i } => i,
+                })
+                .collect(),
+        }
+    }
 }
 
 async fn save_funnel(
@@ -894,10 +922,10 @@ async fn create_funnel(
     State(st): State<AppState>,
     CurrentUser(u): CurrentUser,
     Path(domain): Path<String>,
-    Json(b): Json<FunnelBody>,
+    Json(b): Json<FunnelIn>,
 ) -> ApiResult {
     let a = access::require(&st, &u, &domain, Role::Editor).await?;
-    let id = save_funnel(&st, a.site.id, None, &b).await?;
+    let id = save_funnel(&st, a.site.id, None, &FunnelBody::from(b)).await?;
     Ok(Json(
         funnel_json(&st, a.site.id, id).await?.unwrap_or_default(),
     ))
@@ -907,10 +935,10 @@ async fn update_funnel(
     State(st): State<AppState>,
     CurrentUser(u): CurrentUser,
     Path((domain, id)): Path<(String, i64)>,
-    Json(b): Json<FunnelBody>,
+    Json(b): Json<FunnelIn>,
 ) -> ApiResult {
     let a = access::require(&st, &u, &domain, Role::Editor).await?;
-    let id = save_funnel(&st, a.site.id, Some(id), &b).await?;
+    let id = save_funnel(&st, a.site.id, Some(id), &FunnelBody::from(b)).await?;
     Ok(Json(
         funnel_json(&st, a.site.id, id).await?.unwrap_or_default(),
     ))
@@ -1177,6 +1205,7 @@ async fn add_shield(
     }
     let s = |k: &str| {
         b.get(k)
+            .or_else(|| b.get("value"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|v| !v.is_empty())
@@ -1434,4 +1463,27 @@ async fn delete_token(
         return Err(ApiError::not_found());
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Google Search Console: needs GOOGLE_CLIENT_ID/SECRET; the OAuth flow lives with the
+/// Google import code. Until connected this reports the state CE shows.
+async fn gsc_status(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(domain): Path<String>,
+) -> ApiResult {
+    let a = access::require(&st, &u, &domain, Role::Viewer).await?;
+    let row: Option<(Option<String>, String)> =
+        sqlx::query_as("SELECT property, email::text FROM google_auth WHERE site_id = $1")
+            .bind(a.site.id)
+            .fetch_optional(&st.pool)
+            .await
+            .unwrap_or(None);
+    let configured = std::env::var("GOOGLE_CLIENT_ID").is_ok_and(|v| !v.is_empty());
+    Ok(Json(json!({
+        "configured": configured,
+        "connected": row.is_some(),
+        "property": row.as_ref().and_then(|r| r.0.clone()),
+        "email": row.map(|r| r.1),
+    })))
 }
