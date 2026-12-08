@@ -148,5 +148,12 @@ fn new_session(e: &Event, now: PrimitiveDateTime) -> Session {
         operating_system_version: e.operating_system_version.clone(),
         browser: e.browser.clone(),
         browser_version: e.browser_version.clone(),
+        acquisition_channel: crate::channel::get_channel(
+            &e.referrer_source,
+            &e.utm_medium,
+            &e.utm_campaign,
+            &e.utm_source,
+            &e.click_id_param,
+        ),
     }
 }

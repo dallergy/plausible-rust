@@ -18,6 +18,11 @@ harness that replays the same requests against upstream and this server.
 | `Stats.Legacy.LegacyQueryBuilder` (periods) | `pl-stats/src/period.rs` |
 | `Stats.SQL.Expression` (dimension labels) | `pl-stats::query::blank_label` |
 | `ExternalStatsController` | `plausible-server/src/api.rs` |
+| `Stats.TableDecider`, `SQL.QueryBuilder`, `SQL.Expression`, `SQL.WhereBuilder`, `SQL.SpecialMetrics`, `SQL.GoalMatching`, `Legacy.Breakdown` | `pl-stats/src/sql.rs` |
+| `Stats.Compare`, `Stats.Comparisons` (previous_period) | `pl-stats::sql::{change, previous_period}` |
+| `Filters.LegacyStatsAPIFilterParser`, `Filters.Utils.page_regex/1` | `pl-stats/src/query.rs` |
+| `Plausible.Ingestion.Acquisition`, ClickHouse `acquisition_channel` function | `pl-ingest/src/channel.rs`, `pl-db/migrations/0003_acquisition_channel.sql` |
+| `Plausible.Stats.Funnel` (EE upstream) | `pl-stats::sql::funnel_steps`, `sites.rs::get_funnel` |
 | `Plausible.Ingestion.Geolocation`, `Plausible.Geo` | `pl-ingest/src/geo.rs`, `plausible-server/src/geoip.rs` |
 | `PlausibleWeb.RemoteIP` | `plausible-server/src/remote_ip.rs` |
 | `Auth.ApiKey.do_hash/1`, `AuthorizePublicAPI` | `plausible-server/src/auth.rs` |
@@ -45,16 +50,22 @@ harness that replays the same requests against upstream and this server.
   30 minutes). Login sessions use a `_plausible_session` cookie holding the CE
   `user_sessions` token (CE stores it inside the signed Phoenix session cookie).
 - Weekly/monthly report emails carry the same numbers as CE but a simpler HTML layout.
+- Region and city names come from the GeoIP database's English names, recorded in
+  `location_names` as visitors arrive (CE ships GeoNames data via the `location` library).
+  Places never seen by this server show their code.
+- Stats: `visitors` is exact; time_on_page uses only the engagement-based metric (no legacy
+  pre-engagement fallback); `period=realtime` is the last 30 minutes with minute buckets;
+  timeseries also accepts `minute`, `hour` and `week` intervals (the dashboard's).
 
 ## Not yet ported (scaffold)
 
 - Datacenter and threat IP lists, verification agent
 - City overrides (`Plausible.Ingestion.CityOverrides`), `A1` for anonymous VPN IPs,
-  acquisition channel, `path` prop sync for system events
-- Stats metrics: time_on_page, scroll_depth, conversion_rate, exit_rate, percentage;
-  session metrics in event-level breakdowns; comparisons; imported data merge
+  `path` prop sync for system events
+- Stats: exit_rate, revenue metrics (EE only), year_over_year comparison, imported data
+  merge (`with_imported`)
 - Query API v2, dashboard internal API, Sites API (EE only upstream)
-- Goal conversions in email reports, funnel stats, Google Search Console, SSO (EE only)
+- Google Search Console, SSO (EE only)
 
 ## Verification
 
@@ -62,4 +73,7 @@ harness that replays the same requests against upstream and this server.
   periods, filters, COPY escaping, remote IP.
 - End-to-end on Postgres 16: about 130k events ingested; aggregate, timeseries, breakdown
   (source, page, props, entry page with event filter) and realtime checked by hand.
+- Stage 3 stats: a seeded site (4 visitors, goals, funnel, GeoIP test DB) checked for every
+  metric, channel/goal/props/city breakdowns, goal filters with group conversion rates,
+  hour/minute/week buckets, previous-period change and funnel steps.
 - Differential harness against upstream: not built yet; next milestone.

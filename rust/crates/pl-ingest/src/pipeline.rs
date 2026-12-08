@@ -44,6 +44,8 @@ pub struct Ingestor {
     pub sessions: SessionStore,
     pub writer: WriterHandle,
     pub geo: crate::geo::Geo,
+    /// Region codes and city ids whose names were already sent to `location_names`.
+    pub places_seen: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 const CLICK_ID_PARAMS: &[&str] = &["gclid", "gbraid", "wbraid", "msclkid", "fbclid", "twclid"];
@@ -54,6 +56,27 @@ fn now_utc() -> PrimitiveDateTime {
 }
 
 impl Ingestor {
+    fn note_places(&self, loc: &crate::geo::Location) {
+        let places = [
+            (loc.subdivision1_code.clone(), &loc.region_name),
+            (loc.city_geoname_id.to_string(), &loc.city_name),
+        ];
+        for (code, name) in places {
+            if code.is_empty() || code == "0" || name.is_empty() {
+                continue;
+            }
+            let mut seen = self.places_seen.lock().unwrap();
+            if seen.len() > 50_000 {
+                seen.clear();
+            }
+            if seen.insert(code.clone()) {
+                drop(seen);
+                self.writer
+                    .send(WriteOp::Place(Box::new((code, name.clone()))));
+            }
+        }
+    }
+
     /// `country` is an ISO 3166-1 alpha-2 code from a trusted CDN header, when enabled.
     /// DIVERGENCE: upstream only uses its GeoIP database; GeoIP is not ported yet.
     pub fn ingest(
@@ -85,6 +108,7 @@ impl Ingestor {
                     .unwrap_or_default(),
                 ..Default::default()
             });
+        self.note_places(&loc);
         let mut out = Outcome::default();
         // UA, source and UTM are per request, not per domain.
         let ua = ua::parse(user_agent);
@@ -174,6 +198,7 @@ impl Ingestor {
                 operating_system_version: ua.os_version.clone(),
                 browser: ua.browser.clone(),
                 browser_version: ua.browser_version.clone(),
+                acquisition_channel: "",
                 meta_keys: meta_keys.clone(),
                 meta_values: meta_values.clone(),
                 scroll_depth: req.scroll_depth,
@@ -224,4 +249,5 @@ fn merge_session(e: &mut Event, s: &pl_core::Session) {
         .clone_from(&s.operating_system_version);
     e.browser.clone_from(&s.browser);
     e.browser_version.clone_from(&s.browser_version);
+    e.acquisition_channel = s.acquisition_channel;
 }

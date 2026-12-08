@@ -956,18 +956,88 @@ async fn update_funnel(
     ))
 }
 
-/// Funnel definition; with ?period= also per-step visitors (stats come with the stats work).
+/// Funnel definition; with `?period=` (and `date`, `filters`) also per-step visitors, as
+/// `Plausible.Stats.Funnel.funnel/3`.
 async fn get_funnel(
     State(st): State<AppState>,
     CurrentUser(u): CurrentUser,
     Path((domain, id)): Path<(String, i64)>,
-) -> ApiResult {
+    axum::extract::Query(p): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
     let a = access::require(&st, &u, &domain, Role::Viewer).await?;
-    Ok(Json(
-        funnel_json(&st, a.site.id, id)
-            .await?
-            .ok_or_else(ApiError::not_found)?,
-    ))
+    let mut def = funnel_json(&st, a.site.id, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if !p.contains_key("period") {
+        return Ok(Json(def).into_response());
+    }
+    let q = match crate::api::build_query(&st, &a.site, &p).await {
+        Ok(q) => q,
+        Err(r) => return Ok(r),
+    };
+    let goals = pl_stats::sql::load_goals(&st.pool, a.site.id).await?;
+    let step_goals: Vec<pl_stats::query::Goal> = def["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| {
+            let gid = s["goal_id"].as_i64()?;
+            goals.iter().find(|g| g.id == gid).cloned()
+        })
+        .collect();
+    let counts = pl_stats::sql::funnel_steps(&st.pool, &q, &step_goals)
+        .await
+        .map_err(|e| ApiError::new(axum::http::StatusCode::BAD_REQUEST, e.0))?;
+    let all = pl_stats::sql::aggregate(&st.pool, &q, &[pl_stats::Metric::Visitors]).await?
+        ["visitors"]["value"]
+        .as_i64()
+        .unwrap_or(0);
+    let pct = |a: i64, b: i64| {
+        if b > 0 {
+            ((a as f64 / b as f64) * 1000.0).round() / 10.0
+        } else {
+            0.0
+        }
+    };
+    let entering = counts.first().copied().unwrap_or(0);
+    let mut prev = entering;
+    let steps: Vec<Value> = step_goals
+        .iter()
+        .zip(&counts)
+        .enumerate()
+        .map(|(i, (g, &v))| {
+            let dropoff = if i == 0 { 0 } else { prev - v };
+            let item = json!({
+                "name": g.display_name,
+                "label": g.display_name,
+                "goal_id": g.id,
+                "visitors": v,
+                "conversion_rate": pct(v, entering),
+                "conversion_rate_step": if i == 0 { 100.0 } else { pct(v, prev) },
+                "dropoff": dropoff,
+                "dropoff_percentage": if i == 0 { 0.0 } else { pct(dropoff, prev) },
+            });
+            prev = v;
+            item
+        })
+        .collect();
+    if let Some(o) = def.as_object_mut() {
+        o.insert("steps".into(), json!(steps));
+        o.insert("all_visitors".into(), json!(all));
+        o.insert("entering_visitors".into(), json!(entering));
+        o.insert(
+            "entering_visitors_percentage".into(),
+            json!(pct(entering, all)),
+        );
+        o.insert("never_entering_visitors".into(), json!(all - entering));
+        o.insert(
+            "never_entering_visitors_percentage".into(),
+            json!(pct(all - entering, all)),
+        );
+    }
+    Ok(Json(def).into_response())
 }
 
 async fn delete_funnel(

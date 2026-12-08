@@ -183,7 +183,22 @@ async fn authorize(
     }
 }
 
-async fn build_query(
+/// The site's first day of stats, for `period=all` (`Site.stats_start_date`).
+async fn stats_start(st: &AppState, site_id: i64, tz: &str) -> Option<time::Date> {
+    pl_db::sqlx::query_scalar(
+        "SELECT coalesce(stats_start_date, (native_stats_start_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date,
+                         (inserted_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date)
+         FROM sites WHERE id = $1",
+    )
+    .bind(site_id)
+    .bind(tz)
+    .fetch_optional(&st.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(crate) async fn build_query(
     st: &AppState,
     site: &pl_core::Site,
     p: &Params,
@@ -192,15 +207,45 @@ async fn build_query(
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let period = p.get("period").map(String::as_str).unwrap_or("30d");
-    let range = period::resolve(period, p.get("date").map(String::as_str), today)
-        .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    let mut realtime_minutes = None;
+    let range = match period {
+        "realtime" | "30m" => {
+            realtime_minutes = Some(30);
+            period::DateRange {
+                from: today,
+                to: today,
+            }
+        }
+        "all" => {
+            let from = stats_start(st, site.id, &site.timezone)
+                .await
+                .unwrap_or(today)
+                .min(today);
+            period::DateRange { from, to: today }
+        }
+        _ => period::resolve(period, p.get("date").map(String::as_str), today)
+            .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?,
+    };
     let filters = parse_filters(p.get("filters").map(String::as_str).unwrap_or(""))
         .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    let wants_goals = filters
+        .iter()
+        .any(|f| f.column == pl_stats::query::Column::Goal)
+        || p.get("property").is_some_and(|x| x == "event:goal");
+    let goals = if wants_goals {
+        sql::load_goals(&st.pool, site.id)
+            .await
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        vec![]
+    };
     Ok(pl_stats::Query {
         site_id: site.id,
         timezone: site.timezone.clone(),
         range,
+        realtime_minutes,
         filters,
+        goals,
     })
 }
 
@@ -226,9 +271,27 @@ async fn aggregate(
         (Ok(q), Ok(m)) => (q, m),
         (Err(r), _) | (_, Err(r)) => return r,
     };
-    match sql::aggregate(&st.pool, &q, &m).await {
+    let compare = match p.get("compare").map(String::as_str) {
+        None | Some("") => None,
+        Some("previous_period") if q.realtime_minutes.is_none() => {
+            let today = sql::today_in(&st.pool, &site.timezone)
+                .await
+                .unwrap_or(q.range.to);
+            let mut cq = q.clone();
+            cq.range = sql::previous_period(q.range, today);
+            Some(cq)
+        }
+        Some("previous_period") => None,
+        Some(other) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!("Error parsing `compare` parameter: invalid value `{other}`"),
+            )
+        }
+    };
+    match sql::aggregate_compare(&st.pool, &q, &m, compare.as_ref()).await {
         Ok(results) => Json(json!({ "results": results })).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }
 
@@ -246,19 +309,22 @@ async fn timeseries(
         (Err(r), _) | (_, Err(r)) => return r,
     };
     let default_interval = match p.get("period").map(String::as_str) {
+        Some("realtime" | "30m") => "minute",
+        Some("day") => "hour",
         Some("6mo" | "12mo" | "year") => "month",
         _ => "date",
     };
-    let interval = match p.get("interval").map(String::as_str).unwrap_or(default_interval) {
-        "date" => Interval::Date,
-        "month" => Interval::Month,
-        other => {
-            return err(StatusCode::BAD_REQUEST, format!("Error parsing `interval` parameter: invalid interval `{other}`. Valid intervals are `date`, `month`"))
-        }
+    let raw = p
+        .get("interval")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_interval);
+    let Some(interval) = Interval::parse(raw) else {
+        return err(StatusCode::BAD_REQUEST, format!("Error parsing `interval` parameter: invalid interval `{raw}`. Valid intervals are `minute`, `hour`, `date`, `week`, `month`"));
     };
     match sql::timeseries(&st.pool, &q, &m, interval).await {
         Ok(results) => Json(json!({ "results": results })).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }
 
@@ -299,7 +365,10 @@ async fn breakdown(
         }
     };
     match sql::breakdown(&st.pool, &q, prop, &m, limit, page).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Ok(mut results) => {
+            crate::geo_names::label(&st.pool, prop, &mut results).await;
+            Json(json!({ "results": results })).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }

@@ -193,11 +193,12 @@ async fn send_email_report(st: &AppState, args: &Value) -> anyhow::Result<()> {
     let today = pl_stats::sql::today_in(&st.pool, &tz).await?;
     let (from, to) = report_range(interval, today);
     let len = (to - from).whole_days() + 1;
-    let q = |from: Date, to: Date| pl_stats::Query {
-        site_id,
-        timezone: tz.clone(),
-        range: pl_stats::period::DateRange { from, to },
-        filters: vec![],
+    let q = |from: Date, to: Date| {
+        pl_stats::Query::new(
+            site_id,
+            tz.clone(),
+            pl_stats::period::DateRange { from, to },
+        )
     };
     let metrics = [Metric::Pageviews, Metric::Visitors, Metric::BounceRate];
     let cur = pl_stats::sql::aggregate(&st.pool, &q(from, to), &metrics).await?;
@@ -227,7 +228,17 @@ async fn send_email_report(st: &AppState, args: &Value) -> anyhow::Result<()> {
     )
     .await
     .map_err(|e| anyhow::anyhow!(e.0))?;
+    let mut gq = q(from, to);
+    gq.goals = pl_stats::sql::load_goals(&st.pool, site_id).await?;
+    let goals = if gq.goals.is_empty() {
+        Value::Array(vec![])
+    } else {
+        pl_stats::sql::breakdown(&st.pool, &gq, "event:goal", &[Metric::Visitors], 5, 1)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.0))?
+    };
     let (pages, sources) = (rows(&pages, "page"), rows(&sources, "source"));
+    let goals = rows(&goals, "goal");
     let stats = pl_mail::templates::ReportStats {
         visitors: (
             val(&cur, "visitors"),
@@ -244,8 +255,7 @@ async fn send_email_report(st: &AppState, args: &Value) -> anyhow::Result<()> {
         ),
         pages: &pages,
         sources: &sources,
-        // NOT YET PORTED: goal conversions need event:goal breakdowns (stats parity stage).
-        goals: &[],
+        goals: &goals,
     };
     let report_name = if interval == "weekly" {
         "Weekly".to_string()

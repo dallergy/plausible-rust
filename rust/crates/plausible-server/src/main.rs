@@ -7,6 +7,7 @@ mod api;
 mod auth;
 mod config;
 mod crypto;
+mod geo_names;
 mod geoip;
 mod remote_ip;
 mod reports;
@@ -119,6 +120,7 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         sessions: SessionStore::new(cfg.session_cache_size),
         writer,
         geo,
+        places_seen: Default::default(),
     });
 
     let base_url = cfg

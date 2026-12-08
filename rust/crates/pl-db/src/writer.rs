@@ -18,6 +18,8 @@ use crate::copy::{push_display, push_text, push_text_array};
 pub enum WriteOp {
     Event(Box<Event>),
     Session(Box<Session>),
+    /// A region code or city geoname id with its English name (`location_names`).
+    Place(Box<(String, String)>),
 }
 
 #[derive(Default)]
@@ -73,6 +75,14 @@ pub fn spawn(pool: PgPool, cfg: WriterConfig) -> (WriterHandle, tokio::task::Joi
                 op = rx.recv() => match op {
                     Some(WriteOp::Event(e)) => { events.push(*e); false }
                     Some(WriteOp::Session(s)) => { sessions.insert((s.site_id, s.session_id), *s); false }
+                    Some(WriteOp::Place(p)) => {
+                        let (code, name) = *p;
+                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name) VALUES ($1, $2) ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name WHERE location_names.name <> EXCLUDED.name")
+                            .bind(code).bind(name).execute(&pool).await {
+                            tracing::warn!(error = %e, "location name not saved");
+                        }
+                        false
+                    }
                     None => true,
                 },
                 _ = tick.tick() => {
@@ -130,13 +140,13 @@ const EVENT_COLS: &str = "site_id, timestamp, name, hostname, pathname, user_id,
     referrer, referrer_source, click_id_param, utm_medium, utm_source, utm_campaign, utm_content, utm_term, \
     country_code, subdivision1_code, subdivision2_code, city_geoname_id, screen_size, \
     operating_system, operating_system_version, browser, browser_version, meta_keys, meta_values, \
-    scroll_depth, engagement_time";
+    scroll_depth, engagement_time, acquisition_channel";
 
 const SESSION_COLS: &str = "site_id, session_id, user_id, hostname, start, timestamp, duration, is_bounce, \
     entry_page, exit_page, exit_page_hostname, pageviews, events, entry_meta_keys, entry_meta_values, \
     referrer, referrer_source, click_id_param, utm_medium, utm_source, utm_campaign, utm_content, utm_term, \
     country_code, subdivision1_code, subdivision2_code, city_geoname_id, screen_size, \
-    operating_system, operating_system_version, browser, browser_version";
+    operating_system, operating_system_version, browser, browser_version, acquisition_channel";
 
 fn country(buf: &mut Vec<u8>, c: &str) {
     if c.len() == 2 {
@@ -196,6 +206,8 @@ fn encode_event(buf: &mut Vec<u8>, e: &Event) {
     push_display(buf, e.scroll_depth);
     buf.push(t);
     push_display(buf, e.engagement_time);
+    buf.push(t);
+    push_text(buf, e.acquisition_channel);
     buf.push(b'\n');
 }
 
@@ -260,6 +272,8 @@ fn encode_session(buf: &mut Vec<u8>, s: &Session) {
         buf.push(t);
     }
     push_text(buf, &s.browser_version);
+    buf.push(t);
+    push_text(buf, s.acquisition_channel);
     buf.push(b'\n');
 }
 

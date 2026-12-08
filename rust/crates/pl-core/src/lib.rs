@@ -187,6 +187,8 @@ pub struct Event {
     pub operating_system_version: String,
     pub browser: String,
     pub browser_version: String,
+    /// `Plausible.Ingestion.Acquisition.get_channel/5` of the session's attributes.
+    pub acquisition_channel: &'static str,
     pub meta_keys: Vec<String>,
     pub meta_values: Vec<String>,
     /// 255 = missing, as upstream.
@@ -230,6 +232,8 @@ pub struct Session {
     pub operating_system_version: String,
     pub browser: String,
     pub browser_version: String,
+    /// `Plausible.Ingestion.Acquisition.get_channel/5` of the session's attributes.
+    pub acquisition_channel: &'static str,
 }
 
 /// Upstream `Plausible.Ingestion.Request.sanitize_hostname/1`: trim, drop a leading `www.`.

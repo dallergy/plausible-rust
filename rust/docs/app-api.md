@@ -40,6 +40,18 @@ SameSite=Lax, 14 days from last use). Every non-GET request on a session sends
 
 ## Dashboard stats access and shared links
 - `/api/v1/stats/*` without a Bearer key accepts a member's session, a shared link (`auth=<slug>`), or a public site.
+- Periods: CE v1 ones plus `realtime` (last 30 minutes) and `all` (from the site's stats start).
+- Metrics: visitors, visits, pageviews, events, bounce_rate, visit_duration, views_per_visit,
+  conversion_rate, time_on_page, scroll_depth, percentage.
+- `aggregate?compare=previous_period` adds `change` and `comparison_value` to each metric.
+- `timeseries?interval=minute|hour|date|week|month`; labels are `YYYY-MM-DD` or
+  `YYYY-MM-DD HH:MM:00` in the site timezone. Defaults: realtime minute, day hour, 6mo/12mo/year month.
+- Breakdown properties add `visit:channel`, `event:goal` (goal display names) and
+  `visit:entry_page_hostname`/`visit:exit_page_hostname`; `visit:region` and `visit:city` rows
+  carry `region_name` / `city_name`. Filters accept `event:goal==Signup|Visit /pricing`.
+- `GET /api/sites/:d/funnels/:id?period=...` -> definition plus `steps: [{name, visitors,
+  conversion_rate, conversion_rate_step, dropoff, dropoff_percentage}]`, `all_visitors`,
+  `entering_visitors(_percentage)`, `never_entering_visitors(_percentage)`.
 - `GET /api/share/:domain?auth=<slug>` -> `{domain, timezone, public, shared_link, password_required}`
 - `POST /api/share/:slug/auth {password}` sets a 24 h cookie for that link.
 - Report unsubscribe links: `GET /sites/:domain/{weekly,monthly}-report/unsubscribe?email=`

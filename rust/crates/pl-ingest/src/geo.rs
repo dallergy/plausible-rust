@@ -15,18 +15,31 @@ pub struct Location {
     pub subdivision1_code: String,
     pub subdivision2_code: String,
     pub city_geoname_id: i32,
+    /// English names from the database, stored in `location_names` for region/city labels.
+    pub region_name: String,
+    pub city_name: String,
+}
+
+#[derive(Deserialize, Default)]
+struct Names<'a> {
+    #[serde(borrow, default)]
+    en: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
 struct Iso<'a> {
     #[serde(borrow, default)]
     iso_code: Option<&'a str>,
+    #[serde(borrow, default)]
+    names: Option<Names<'a>>,
 }
 
 #[derive(Deserialize, Default)]
-struct CityRec {
+struct CityRec<'a> {
     #[serde(default)]
     geoname_id: Option<u32>,
+    #[serde(borrow, default)]
+    names: Option<Names<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -35,8 +48,8 @@ struct Record<'a> {
     country: Option<Iso<'a>>,
     #[serde(borrow, default)]
     subdivisions: Vec<Iso<'a>>,
-    #[serde(default)]
-    city: Option<CityRec>,
+    #[serde(borrow, default)]
+    city: Option<CityRec<'a>>,
 }
 
 /// Countries upstream treats as unknown: worldwide, disputed, Tor exit node.
@@ -78,11 +91,18 @@ impl Geo {
                 .map(|code| format!("{country}-{code}"))
                 .unwrap_or_default()
         };
+        let en = |n: &Option<Names>| n.as_ref().and_then(|n| n.en).unwrap_or("").to_string();
         Some(Location {
             subdivision1_code: sub(0),
             subdivision2_code: sub(1),
+            region_name: rec
+                .subdivisions
+                .first()
+                .map(|s| en(&s.names))
+                .unwrap_or_default(),
             // NOT YET PORTED: Plausible.Ingestion.CityOverrides.
-            city_geoname_id: rec.city.and_then(|c| c.geoname_id).unwrap_or(0) as i32,
+            city_geoname_id: rec.city.as_ref().and_then(|c| c.geoname_id).unwrap_or(0) as i32,
+            city_name: rec.city.as_ref().map(|c| en(&c.names)).unwrap_or_default(),
             country_code: country,
         })
     }
@@ -106,6 +126,8 @@ mod tests {
         assert_eq!(loc.subdivision1_code, "GB-ENG");
         assert_eq!(loc.subdivision2_code, "GB-WBK");
         assert_eq!(loc.city_geoname_id, 2655045);
+        assert_eq!(loc.region_name, "England");
+        assert_eq!(loc.city_name, "Boxford");
         assert!(geo.lookup("127.0.0.1").is_none());
         assert!(geo.lookup("not an ip").is_none());
     }

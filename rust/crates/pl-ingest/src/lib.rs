@@ -1,6 +1,7 @@
 //! Event ingestion: request parsing, enrichment, user id, sessions, hand-off to the writer.
 //! Port of upstream `Plausible.Ingestion.*` and `Plausible.Session.CacheStore`.
 
+pub mod channel;
 pub mod geo;
 pub mod pipeline;
 pub mod request;

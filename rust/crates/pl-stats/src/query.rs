@@ -20,6 +20,10 @@ pub enum Metric {
     ViewsPerVisit,
     BounceRate,
     VisitDuration,
+    ConversionRate,
+    TimeOnPage,
+    ScrollDepth,
+    Percentage,
 }
 
 impl Metric {
@@ -32,7 +36,11 @@ impl Metric {
             "views_per_visit" => Metric::ViewsPerVisit,
             "bounce_rate" => Metric::BounceRate,
             "visit_duration" => Metric::VisitDuration,
-            // Not yet ported: time_on_page, scroll_depth, conversion_rate, exit_rate, percentage.
+            "conversion_rate" => Metric::ConversionRate,
+            "time_on_page" => Metric::TimeOnPage,
+            "scroll_depth" => Metric::ScrollDepth,
+            "percentage" => Metric::Percentage,
+            // Not yet ported: exit_rate, revenue metrics (EE only upstream).
             other => return Err(QueryError(format!("The metric `{other}` is not recognized. Find valid metrics from the documentation: https://plausible.io/docs/stats-api#metrics"))),
         })
     }
@@ -45,6 +53,10 @@ impl Metric {
             Metric::ViewsPerVisit => "views_per_visit",
             Metric::BounceRate => "bounce_rate",
             Metric::VisitDuration => "visit_duration",
+            Metric::ConversionRate => "conversion_rate",
+            Metric::TimeOnPage => "time_on_page",
+            Metric::ScrollDepth => "scroll_depth",
+            Metric::Percentage => "percentage",
         }
     }
     pub fn is_session(self) -> bool {
@@ -64,13 +76,15 @@ pub enum Column {
     SessionOnly(&'static str),
     /// `event:props:<key>`
     Prop(String),
+    /// `event:goal`: values are goal display names.
+    Goal,
 }
 
 impl Column {
     pub fn is_event_only(&self) -> bool {
         matches!(
             self,
-            Column::Event("name" | "pathname" | "hostname") | Column::Prop(_)
+            Column::Event("name" | "pathname" | "hostname") | Column::Prop(_) | Column::Goal
         )
     }
 }
@@ -81,6 +95,10 @@ pub fn property(p: &str) -> Result<(Column, String), QueryError> {
         return Ok((Column::Prop(k.to_string()), k.to_string()));
     }
     let col = match p {
+        "event:goal" => Column::Goal,
+        "visit:channel" => Column::Event("acquisition_channel"),
+        "visit:entry_page_hostname" => Column::SessionOnly("hostname"),
+        "visit:exit_page_hostname" => Column::SessionOnly("exit_page_hostname"),
         "event:page" => Column::Event("pathname"),
         "event:name" => Column::Event("name"),
         "event:hostname" => Column::Event("hostname"),
@@ -115,6 +133,7 @@ pub fn property(p: &str) -> Result<(Column, String), QueryError> {
 pub fn blank_label(p: &str) -> Option<&'static str> {
     match p {
         "visit:source" | "visit:referrer" => Some("Direct / None"),
+        "visit:channel" => Some("Direct"),
         "visit:utm_medium"
         | "visit:utm_source"
         | "visit:utm_campaign"
@@ -134,11 +153,48 @@ pub fn blank_label(p: &str) -> Option<&'static str> {
 pub struct Filter {
     pub column: Column,
     pub negate: bool,
-    /// OR-ed values; `*` is a wildcard.
+    /// OR-ed exact values.
     pub values: Vec<String>,
+    /// Set for wildcard filters (`*`, `**`): the anchored regex of `page_regex/1`.
+    pub regex: Option<String>,
 }
 
-/// v1 filter syntax: `event:page==/blog/**;visit:source!=Google|Bing`.
+/// `Plausible.Stats.Filters.Utils.split_page_patterns/1`: split on `|` not preceded by `\`.
+pub fn split_page_patterns(expr: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut prev = '\0';
+    for c in expr.chars() {
+        if c == '|' && prev != '\\' {
+            out.push(String::new());
+        } else {
+            out.last_mut().unwrap().push(c);
+        }
+        prev = c;
+    }
+    out
+}
+
+/// `Plausible.Stats.Filters.Utils.page_regex/1` in Postgres ARE syntax.
+pub fn page_regex(expr: &str) -> String {
+    let alts: Vec<String> = split_page_patterns(expr)
+        .into_iter()
+        .map(|p| {
+            let p = p.replace("\\|", "|");
+            let mut esc = String::with_capacity(p.len() * 2);
+            for c in p.chars() {
+                if ".^$*+?()[]{}|\\-#".contains(c) {
+                    esc.push('\\');
+                }
+                esc.push(c);
+            }
+            esc.replace("\\*\\*", ".*").replace("\\*", ".*")
+        })
+        .collect();
+    format!("^(?:{})$", alts.join("|"))
+}
+
+/// v1 filter syntax: `event:page==/blog/**;visit:source!=Google|Bing`
+/// (`LegacyStatsAPIFilterParser`).
 pub fn parse_filters(s: &str) -> Result<Vec<Filter>, QueryError> {
     s.split(';')
         .filter(|p| !p.trim().is_empty())
@@ -151,22 +207,89 @@ pub fn parse_filters(s: &str) -> Result<Vec<Filter>, QueryError> {
                 return Err(QueryError(format!("Invalid filter expression: {part}")));
             };
             let (column, _) = property(prop.trim())?;
-            let values = val.split('|').map(|v| v.trim().to_string()).collect();
+            let val = val.trim();
+            let (values, regex) = if val.contains('*') && column != Column::Goal {
+                (vec![], Some(page_regex(val)))
+            } else {
+                (
+                    split_page_patterns(val)
+                        .into_iter()
+                        .map(|v| v.trim().replace("\\|", "|"))
+                        .collect(),
+                    None,
+                )
+            };
             Ok(Filter {
                 column,
                 negate,
                 values,
+                regex,
             })
         })
         .collect()
+}
+
+/// A row of CE's `goals` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub id: i64,
+    pub display_name: String,
+    pub event_name: Option<String>,
+    pub page_path: Option<String>,
+    pub scroll_threshold: i16,
+    pub custom_props: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalKind {
+    Event,
+    Page,
+    Scroll,
+}
+
+impl Goal {
+    /// `Plausible.Goal.type/1`.
+    pub fn kind(&self) -> GoalKind {
+        match (&self.event_name, self.scroll_threshold) {
+            (Some(_), _) => GoalKind::Event,
+            (None, t) if t > -1 => GoalKind::Scroll,
+            _ => GoalKind::Page,
+        }
+    }
+    /// `Plausible.Stats.Goals.expected_event_name/1`.
+    pub fn expected_event_name(&self) -> &str {
+        match self.kind() {
+            GoalKind::Event => self.event_name.as_deref().unwrap_or(""),
+            GoalKind::Page => "pageview",
+            GoalKind::Scroll => "engagement",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Query {
     pub site_id: i64,
     pub timezone: String,
+    /// Dates in the site's timezone. For `realtime` this is today.
     pub range: DateRange,
+    /// `period=realtime`: the last N minutes instead of `range`.
+    pub realtime_minutes: Option<i64>,
     pub filters: Vec<Filter>,
+    /// The site's goals, needed for `event:goal` filters and breakdowns.
+    pub goals: Vec<Goal>,
+}
+
+impl Query {
+    pub fn new(site_id: i64, timezone: impl Into<String>, range: DateRange) -> Query {
+        Query {
+            site_id,
+            timezone: timezone.into(),
+            range,
+            realtime_minutes: None,
+            filters: vec![],
+            goals: vec![],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -180,5 +303,8 @@ mod tests {
         assert!(f[1].negate);
         assert_eq!(f[1].values, vec!["Google", "Bing"]);
         assert!(parse_filters("visit:nope==x").is_err());
+        let w = parse_filters("event:page==/blog/**").unwrap();
+        assert_eq!(w[0].regex.as_deref(), Some("^(?:/blog/.*)$"));
+        assert_eq!(page_regex("/a.b|/c*"), "^(?:/a\\.b|/c.*)$");
     }
 }
