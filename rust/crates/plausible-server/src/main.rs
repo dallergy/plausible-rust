@@ -8,6 +8,7 @@ mod auth;
 mod config;
 mod crypto;
 mod geoip;
+mod io_routes;
 mod remote_ip;
 mod reports;
 mod share;
@@ -156,6 +157,11 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
     let mut runner = pl_db::jobs::Runner::new(pool.clone());
     pl_mail::register_worker(&mut runner, mailer);
     sites::register_workers(&mut runner, pool.clone());
+    pl_io::register_workers(
+        &mut runner,
+        pool.clone(),
+        pl_io::workers::IoConfig::from_env(),
+    );
     reports::register_workers(&mut runner, state.clone());
     let jobs = runner.spawn();
     let cron = {

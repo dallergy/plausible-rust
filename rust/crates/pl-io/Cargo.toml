@@ -12,6 +12,7 @@ path = "src/bin/plausible-io.rs"
 anyhow.workspace = true
 pl-db.workspace = true
 pl-ingest.workspace = true
+pl-mail.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
