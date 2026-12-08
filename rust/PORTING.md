@@ -34,6 +34,10 @@ harness that replays the same requests against upstream and this server.
 | `Plausible.Site`, `Goals`, `Funnels`, `Shields`, shared links, reports, plugin tokens | `plausible-server/src/sites.rs`, `pl-core::Shields` |
 | `ScheduleEmailReports`, `SendEmailReport`, `TrafficChangeNotifier`, `CleanUserSessions`, `CleanInvitations` | `plausible-server/src/reports.rs` |
 | `PlausibleWeb.TrackerPlug`, `PlausibleWeb.Tracker.build_script` | `plausible-server/src/static_files.rs` |
+| `Plausible.Exports`, `Workers.ExportAnalytics` | `pl-io/src/export.rs`, `pl-io/src/workers.rs` |
+| `Imported.CSVImporter`, `Imported.Importer`, `Imported` (clamp_dates), `Purge` (imported) | `pl-io/src/import.rs`, `pl-io/src/names.rs` |
+| `Imported.GoogleAnalytics4`, `Google.GA4.*` | `pl-io/src/ga4.rs` |
+| ClickHouse `imported_*` tables | `pl-db/migrations/0010_imported_tables.sql` |
 
 ## Intended divergences
 
