@@ -42,6 +42,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/stats/timeseries", get(timeseries))
         .route("/api/v1/stats/breakdown", get(breakdown))
         .route("/api/v1/stats/realtime/visitors", get(realtime))
+        .route(
+            "/api/stats/{domain}/suggestions/prop_key",
+            get(prop_key_suggestions),
+        )
         .merge(crate::accounts::routes())
         .merge(crate::teams::routes())
         .merge(crate::sites::routes())
@@ -385,5 +389,39 @@ async fn realtime(
     match sql::current_visitors(&st.pool, site.id).await {
         Ok(n) => Json(json!(n)).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// `FilterSuggestions.filter_suggestions(_, _, "prop_key", q)`: the 25 most used custom
+/// property keys in the period, limited to the site's allowlist when it has one.
+async fn prop_key_suggestions(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(domain): axum::extract::Path<String>,
+    Query(mut p): Query<Params>,
+) -> Response {
+    p.insert("site_id".into(), domain);
+    let site = match authorize(&st, &headers, &p).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let q = match build_query(&st, &site, &p).await {
+        Ok(q) => q,
+        Err(r) => return r,
+    };
+    let search = format!(
+        "%{}%",
+        p.get("q")
+            .map(String::as_str)
+            .unwrap_or("")
+            .replace(['%', '_'], "")
+    );
+    match sql::prop_key_suggestions(&st.pool, &q, &search).await {
+        Ok(keys) => Json(json!(keys
+            .into_iter()
+            .map(|k| json!({ "value": k, "label": k }))
+            .collect::<Vec<_>>()))
+        .into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }

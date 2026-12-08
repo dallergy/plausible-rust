@@ -1233,6 +1233,27 @@ pub async fn current_visitors(pool: &PgPool, site_id: i64) -> sqlx::Result<i64> 
     .await
 }
 
+/// Most used custom property keys in the query (`FilterSuggestions` "prop_key"), limited to
+/// the site's `allowed_event_props` when set.
+pub async fn prop_key_suggestions(
+    pool: &PgPool,
+    q: &Query,
+    search: &str,
+) -> Result<Vec<String>, QueryError> {
+    let mut qb = Qb::new("SELECT k FROM events CROSS JOIN LATERAL unnest(meta_keys) AS k");
+    push_events_where(&mut qb, q, false);
+    qb.push(" AND k ILIKE ");
+    qb.push_bind(search.to_string());
+    qb.push(" AND (SELECT allowed_event_props IS NULL OR k = ANY(allowed_event_props) FROM sites WHERE id = ");
+    qb.push_bind(q.site_id);
+    qb.push(") GROUP BY k ORDER BY count(*) DESC, k LIMIT 25");
+    let rows = qb.build().fetch_all(pool).await.map_err(db_err)?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>(0).ok())
+        .collect())
+}
+
 /// The site's goals, ordered as upstream lists them.
 pub async fn load_goals(pool: &PgPool, site_id: i64) -> sqlx::Result<Vec<Goal>> {
     type GoalRow = (i64, String, Option<String>, Option<String>, i16, Value);

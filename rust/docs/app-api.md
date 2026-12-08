@@ -38,6 +38,8 @@ SameSite=Lax, 14 days from last use). Every non-GET request on a session sends
 - `GET /:d/members` -> `{members: [{user_id, email, name, role, guest}], invitations}`; `POST /:d/invitations {email, role: viewer|editor}` (alias `members/invitations`); `PUT|DELETE /:d/members/:user_id`; `DELETE /:d/invitations/:id`
 - `POST /:d/transfer {email}`; `POST /:d/change-team {team}`; `GET /:d/integrations/gsc` -> `{configured, connected, property, email}`
 
+- `GET /api/stats/:domain/suggestions/prop_key?period=&date=&q=&auth=` -> `[{value, label}]` (most used prop keys, CE FilterSuggestions)
+
 ## Dashboard stats access and shared links
 - `/api/v1/stats/*` without a Bearer key accepts a member's session, a shared link (`auth=<slug>`), or a public site.
 - Periods: CE v1 ones plus `realtime` (last 30 minutes) and `all` (from the site's stats start).
