@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { auth, setCsrf, type Me } from '../lib/api';
 import { Link, navigate, useLocation } from '../lib/router';
+import { useResource } from '../lib/hooks';
 import { ThemeToggle, Field, Icon } from '../components/ui';
 
 function Shell({ children, title }: { children: ComponentChildren; title: string }) {
@@ -36,14 +37,14 @@ export function Login({ onAuthed }: { onAuthed: (m?: Me) => void }) {
   const { search } = useLocation();
   const [email, setEmail] = useState(''); const [pw, setPw] = useState('');
   const [step, setStep] = useState<'pw' | 'totp' | 'recovery'>('pw');
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(''); const [remember, setRemember] = useState(false);
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const done = (m?: Me) => { setCsrf(m?.csrf); onAuthed(m); navigate(search.get('return_to') || '/sites', true); };
   const submit = async (e: Event) => {
     e.preventDefault(); setErr(null); setBusy(true);
     try {
-      if (step === 'pw') { const r = await auth.login(email, pw); if (r.totp_required) { setStep('totp'); setCode(''); } else done(r.user); }
-      else { const r = await auth.totpVerify(code.replace(/\s/g, ''), step === 'recovery'); done(r.user); }
+      if (step === 'pw') { const r = await auth.login(email, pw); if (r.totp_required) { setStep('totp'); setCode(''); } else done(r); }
+      else done(await auth.totpVerify(code.replace(/\s/g, ''), step === 'recovery', remember));
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   if (step !== 'pw') return <Shell title="Two-factor check"><form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -51,6 +52,7 @@ export function Login({ onAuthed }: { onAuthed: (m?: Me) => void }) {
     <Err e={err} />
     <Field label={step === 'totp' ? 'Code' : 'Recovery code'}><input class="input display" autoFocus inputMode={step === 'totp' ? 'numeric' : 'text'} autoComplete="one-time-code" maxLength={step === 'totp' ? 7 : 20} value={code} onInput={(e) => setCode(inputVal(e))}
       style={{ height: 52, fontSize: 22, letterSpacing: step === 'totp' ? '0.4em' : '0.05em', textAlign: 'center', fontWeight: 600 }} /></Field>
+    {step === 'totp' && <label class="row-flex" style={{ gap: 8, cursor: 'pointer' }}><input type="checkbox" checked={remember} onChange={() => setRemember(!remember)} style={{ accentColor: 'var(--accent)', margin: 0 }} />Trust this device for 30 days</label>}
     <button class="btn btn-primary btn-lg" disabled={busy || code.length < 6}>{busy ? 'Checking…' : 'Verify and continue'}</button>
     <p class="muted" style={{ margin: 0, textAlign: 'center' }}>{step === 'totp' ? 'Lost your device? ' : 'Have your device? '}<button type="button" class="link-btn" onClick={() => { setStep(step === 'totp' ? 'recovery' : 'totp'); setCode(''); }}>{step === 'totp' ? 'Use a recovery code' : 'Use the app code'}</button></p>
   </form></Shell>;
@@ -74,15 +76,21 @@ function PasswordField({ value, onInput, label = 'Password' }: { value: string; 
 }
 
 export function Register() {
+  const cfg = useResource(() => auth.config().catch(() => null), []);
+  const invited = new URLSearchParams(location.search).has('invitation_id');
+  if (cfg.data && (cfg.data.registration === 'closed' || (cfg.data.registration === 'invite_only' && !invited))) return <Shell title="Registration closed"><H t="Registration is closed" sub={cfg.data.registration === 'invite_only' ? 'This server only takes new accounts by invitation. Ask a site owner to invite you.' : 'This server isn’t taking new accounts.'} /><Link class="btn btn-lg" href="/login" style={{ textDecoration: 'none' }}>Sign in</Link></Shell>;
+  return <RegisterForm firstLaunch={!!cfg.data?.first_launch} />;
+}
+function RegisterForm({ firstLaunch }: { firstLaunch: boolean }) {
   const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [pw, setPw] = useState('');
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const submit = async (e: Event) => {
     e.preventDefault(); setErr(null); setBusy(true);
-    try { const r = await auth.register({ name, email, password: pw }); navigate(r.verification_required ? '/activate' : '/sites/new', true); if (!r.verification_required) location.reload(); }
+    try { const r = await auth.register({ name, email, password: pw, invitation_id: new URLSearchParams(location.search).get('invitation_id') || undefined }); location.assign(r.email_verified === false ? '/activate' : '/sites/new'); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return <Shell title="Create account"><form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-    <H t="Create your account" sub="The first account on this server becomes its admin." />
+    <H t={firstLaunch ? 'Set up your server' : 'Create your account'} sub={firstLaunch ? 'This first account owns the server. You can invite others later.' : 'Track your first site in about a minute.'} />
     <Err e={err} />
     <Field label="Full name"><input class="input" autoComplete="name" required autoFocus value={name} onInput={(e) => setName(inputVal(e))} style={{ height: 44 }} /></Field>
     <Field label="Email"><input class="input" type="email" autoComplete="email" required value={email} onInput={(e) => setEmail(inputVal(e))} style={{ height: 44 }} /></Field>

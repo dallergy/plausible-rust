@@ -47,45 +47,54 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 
 /* ---------- Accounts ---------- */
 export type Theme = 'system' | 'light' | 'dark';
-export interface Me { id: number; name: string; email: string; theme: Theme; totp_enabled: boolean; email_verified?: boolean; csrf?: string }
+export interface TeamRef { identifier: string; name: string; role: Role; setup_complete?: boolean }
+export interface Me { id: number; name: string; email: string; theme: Theme; totp_enabled: boolean; email_verified?: boolean; previous_email?: string | null; has_password?: boolean; teams?: TeamRef[]; csrf?: string }
+export interface AuthConfig { registration: 'open' | 'invite_only' | 'closed'; first_launch: boolean; email_verification: boolean; mailer_configured: boolean; product_name?: string }
 export const auth = {
+  config: () => get<AuthConfig>('/api/auth/config'),
   me: () => get<Me>('/api/auth/me'),
   updateMe: (b: { name?: string; theme?: Theme }) => put<Me>('/api/auth/me', b),
-  login: (email: string, password: string) => post<{ totp_required?: boolean; user?: Me }>('/api/auth/login', { email, password }),
-  totpVerify: (code: string, recovery = false) => post<{ user?: Me }>('/api/auth/totp/verify', recovery ? { recovery_code: code } : { code }),
+  login: (email: string, password: string) => post<Me & { totp_required?: boolean }>('/api/auth/login', { email, password }),
+  totpVerify: (code: string, recovery = false, remember_device = false) => recovery ? post<Me>('/api/auth/totp/recovery', { code }) : post<Me>('/api/auth/totp/verify', { code, remember_device }),
   logout: () => post('/api/auth/logout'),
-  register: (b: { name: string; email: string; password: string }) => post<{ verification_required?: boolean }>('/api/auth/register', b),
+  register: (b: { name: string; email: string; password: string; invitation_id?: string }) => post<Me>('/api/auth/register', b),
   verifyEmail: (code: string) => post('/api/auth/verify-email', { code }),
   resendVerification: () => post('/api/auth/verify-email/resend'),
   requestReset: (email: string) => post('/api/auth/password-reset/request', { email }),
   confirmReset: (token: string, password: string) => post('/api/auth/password-reset/confirm', { token, password }),
-  changePassword: (current_password: string, password: string) => put('/api/auth/password', { current_password, password }),
-  changeEmail: (email: string, current_password: string) => put('/api/auth/email', { email, current_password }),
-  totpSetup: () => post<{ secret: string; otpauth_url: string }>('/api/auth/totp/setup'),
+  changePassword: (old_password: string, password: string) => put('/api/auth/password', { old_password, password }),
+  changeEmail: (email: string, password: string) => put<Me>('/api/auth/email', { email, password }),
+  cancelEmailChange: () => post<Me>('/api/auth/me/email/cancel'),
+  totpSetup: () => post<{ secret: string; otpauth_uri: string }>('/api/auth/totp/setup'),
   totpEnable: (code: string) => post<{ recovery_codes: string[] }>('/api/auth/totp/enable', { code }),
   totpDisable: (password: string) => post('/api/auth/totp/disable', { password }),
   recoveryCodes: (password: string) => post<{ recovery_codes: string[] }>('/api/auth/totp/recovery-codes', { password }),
-  sessions: () => get<{ id: string; device: string; location?: string; last_used_at: string; current: boolean }[]>('/api/auth/sessions'),
+  sessions: () => get<{ id: string; device: string; location?: string; last_used_at: string; inserted_at?: string; current: boolean }[]>('/api/auth/sessions'),
+  deleteSession: (id: string) => del(`/api/auth/sessions/${encodeURIComponent(id)}`),
   logoutOthers: () => del('/api/auth/sessions/others'),
-  apiKeys: () => get<{ id: number; name: string; key_prefix: string; inserted_at: string; last_used_at?: string | null }[]>('/api/auth/api-keys'),
-  createApiKey: (name: string) => post<{ id: number; key: string }>('/api/auth/api-keys', { name }),
+  apiKeys: () => get<{ id: number; name: string; key_prefix: string; scopes?: string[]; team?: string | null; inserted_at: string; last_used_at?: string | null }[]>('/api/auth/api-keys'),
+  createApiKey: (name: string) => post<{ key: string; key_prefix: string; name: string }>('/api/auth/api-keys', { name }),
   deleteApiKey: (id: number) => del(`/api/auth/api-keys/${id}`),
   deleteAccount: (password: string) => post('/api/auth/delete', { password }),
 };
 
 /* ---------- Sites ---------- */
 export type Role = 'owner' | 'admin' | 'editor' | 'viewer' | 'billing';
-export interface SiteSummary { domain: string; timezone: string; role: Role; pinned?: boolean; visitors_24h?: number; change?: number | null; series?: number[] }
-export interface Site { domain: string; timezone: string; public: boolean; role: Role; installation?: { extensions?: Record<string, boolean> } }
-export interface Invitation { id: string; domain: string; role: Role; invited_by: string }
-export interface Goal { id: number; event_name?: string | null; page_path?: string | null; currency?: string | null; display_name?: string }
-export interface Funnel { id: number; name: string; steps: { goal_id: number; name: string }[] }
+export interface SiteSummary { domain: string; timezone: string; role: Role; pinned?: boolean; team?: string | null; public?: boolean; visitors_24h?: number; change?: number | null; series?: number[] }
+export type Installation = Record<string, boolean | string | null | undefined> & { installation_type?: string }
+export interface Site { domain: string; timezone: string; public: boolean; role: Role; guest?: boolean; team?: string | null; has_imported_data?: boolean; stats_start_date?: string | null; installation?: Installation | null }
+export interface Invitation { invitation_id: string; type: 'team' | 'guest' | 'transfer'; role: Role; site?: string | null; team?: { name: string; identifier: string } | null; inviter?: string; email?: string }
+export interface Goal { id: number; event_name?: string | null; page_path?: string | null; currency?: string | null; display_name?: string | null; goal_type?: string }
+export interface Funnel { id: number; name: string; steps: { goal_id: number; step_order?: number; display_name?: string | null; event_name?: string | null; page_path?: string | null; name?: string }[] }
 export interface FunnelResult { name: string; steps: { name: string; visitors: number; conversion_rate: number; dropoff: number; dropoff_percentage: number }[] }
-export interface SharedLink { slug: string; name: string; url: string; password_protected: boolean; inserted_at: string }
-export interface Member { id: number | string; name?: string; email: string; role: Role; pending?: boolean; inserted_at?: string }
+export interface SharedLink { slug: string; name: string; url: string; password_protected: boolean; inserted_at?: string }
+export interface Member { user_id: number; name?: string; email: string; role: Role; guest?: boolean; inserted_at?: string }
+export interface PendingInvite { invitation_id: string; email: string; role: Role; inserted_at?: string }
+export interface Members { members: Member[]; invitations: PendingInvite[] }
 export type ShieldKind = 'ip' | 'country' | 'page' | 'hostname';
-export interface ShieldRule { id: string; value: string; description?: string; action?: 'deny' | 'allow' }
-export interface EmailReports { weekly: string[]; monthly: string[]; spike?: { threshold: number; recipients: string[] } | null; drop?: { threshold: number; recipients: string[] } | null }
+export interface ShieldRule { id: string; value?: string; inet?: string; country_code?: string; page_path?: string; hostname?: string; description?: string | null }
+export const shieldValue = (r: ShieldRule) => r.value ?? r.inet ?? r.country_code ?? r.page_path ?? r.hostname ?? ''
+export interface EmailReports { weekly: { recipients: string[] } | null; monthly: { recipients: string[] } | null; spike: { threshold: number; recipients: string[] } | null; drop: { threshold: number; recipients: string[] } | null }
 export interface SiteImport { id: number; source: 'csv' | 'google_analytics_4' | 'universal_analytics' | 'noop'; label: string; start_date: string; end_date: string; status: 'pending' | 'importing' | 'completed' | 'failed'; progress: number | null; pageviews: number | null; error?: string | null }
 export interface ExportStatus { status: 'none' | 'preparing' | 'ready' | 'failed'; filename?: string; size_bytes?: number; expires_at?: string; download_url?: string }
 
@@ -94,14 +103,15 @@ export const sites = {
   list: () => get<SiteSummary[]>('/api/sites?stats=24h'),
   create: (b: { domain: string; timezone: string }) => post<Site>('/api/sites', b),
   get: (d: string) => get<Site>(s(d)),
-  update: (d: string, b: Partial<Pick<Site, 'domain' | 'timezone' | 'public'>> & { installation?: Site['installation'] }) => put<Site>(s(d), b),
+  update: (d: string, b: Partial<Pick<Site, 'domain' | 'timezone' | 'public'>>) => put<Site>(s(d), b),
+  updateTracker: (d: string, b: Installation) => put<Installation>(s(d) + '/tracker', b),
   remove: (d: string) => del(s(d)),
   pin: (d: string, pinned: boolean) => put(s(d) + '/pin', { pinned }),
   resetStats: (d: string) => post(s(d) + '/reset-stats'),
   transfer: (d: string, email: string) => post(s(d) + '/transfer', { email }),
-  invitations: () => get<Invitation[]>('/api/sites/invitations'),
-  acceptInvitation: (id: string) => post(`/api/sites/invitations/${enc(id)}/accept`),
-  rejectInvitation: (id: string) => post(`/api/sites/invitations/${enc(id)}/reject`),
+  invitations: () => get<Invitation[]>('/api/invitations'),
+  acceptInvitation: (id: string, team?: string) => post(`/api/invitations/${enc(id)}/accept`, team ? { team } : {}),
+  rejectInvitation: (id: string) => post(`/api/invitations/${enc(id)}/reject`),
   goals: (d: string) => get<Goal[]>(s(d) + '/goals'),
   addGoal: (d: string, b: Omit<Goal, 'id'>) => post<Goal>(s(d) + '/goals', b),
   deleteGoal: (d: string, id: number) => del(s(d) + `/goals/${id}`),
@@ -110,23 +120,25 @@ export const sites = {
   deleteFunnel: (d: string, id: number) => del(s(d) + `/funnels/${id}`),
   funnelResult: (d: string, id: number, period: Record<string, string>) => get<FunnelResult>(s(d) + `/funnels/${id}` + qs(period)),
   props: (d: string) => get<string[]>(s(d) + '/custom-props'),
-  addProp: (d: string, key: string) => post(s(d) + '/custom-props', { key }),
+  addProp: (d: string, prop: string) => post(s(d) + '/custom-props', { prop }),
   deleteProp: (d: string, key: string) => del(s(d) + `/custom-props/${enc(key)}`),
   sharedLinks: (d: string) => get<SharedLink[]>(s(d) + '/shared-links'),
   addSharedLink: (d: string, b: { name: string; password?: string }) => post<SharedLink>(s(d) + '/shared-links', b),
   deleteSharedLink: (d: string, slug: string) => del(s(d) + `/shared-links/${enc(slug)}`),
-  members: (d: string) => get<Member[]>(s(d) + '/members'),
-  invite: (d: string, b: { email: string; role: Role }) => post<Member>(s(d) + '/members/invitations', b),
-  updateMember: (d: string, id: Member['id'], role: Role) => put(s(d) + `/members/${enc(String(id))}`, { role }),
-  removeMember: (d: string, id: Member['id']) => del(s(d) + `/members/${enc(String(id))}`),
+  members: (d: string) => get<Members>(s(d) + '/members'),
+  invite: (d: string, b: { email: string; role: Role }) => post(s(d) + '/invitations', b),
+  updateMember: (d: string, userId: number, role: Role) => put(s(d) + `/members/${userId}`, { role }),
+  removeMember: (d: string, userId: number) => del(s(d) + `/members/${userId}`),
+  cancelInvitation: (d: string, id: string) => del(s(d) + `/invitations/${enc(id)}`),
   shields: (d: string, k: ShieldKind) => get<ShieldRule[]>(s(d) + `/shields/${k}`),
   addShield: (d: string, k: ShieldKind, b: { value: string; description?: string }) => post<ShieldRule>(s(d) + `/shields/${k}`, b),
   deleteShield: (d: string, k: ShieldKind, id: string) => del(s(d) + `/shields/${k}/${enc(id)}`),
   emailReports: (d: string) => get<EmailReports>(s(d) + '/email-reports'),
   updateEmailReports: (d: string, b: EmailReports) => put<EmailReports>(s(d) + '/email-reports', b),
-  gsc: (d: string) => get<{ connected: boolean; property?: string | null; authorize_url?: string }>(s(d) + '/integrations/gsc'),
+  gsc: (d: string) => get<{ configured: boolean; connected: boolean; property?: string | null; email?: string | null }>(s(d) + '/integrations/gsc'),
+  gscAuthorize: (d: string) => post<{ redirect_url: string }>(s(d) + '/integrations/gsc/authorize'),
   pluginTokens: (d: string) => get<{ id: string; description: string; hint: string; inserted_at: string; last_used_at?: string | null }[]>(s(d) + '/plugin-tokens'),
-  addPluginToken: (d: string, description: string) => post<{ id: string; token: string }>(s(d) + '/plugin-tokens', { description }),
+  addPluginToken: (d: string, description: string) => post<{ token: string; hint: string }>(s(d) + '/plugin-tokens', { description }),
   deletePluginToken: (d: string, id: string) => del(s(d) + `/plugin-tokens/${enc(id)}`),
   imports: (d: string) => get<SiteImport[]>(s(d) + '/imports'),
   importCsv: (d: string, files: FileList | File[]) => { const f = new FormData(); Array.from(files).forEach((x) => f.append('files[]', x)); return post<{ import_id: number; start_date: string; end_date: string; clamped: boolean }>(s(d) + '/imports/csv', f); },
@@ -137,6 +149,16 @@ export const sites = {
   startExport: (d: string) => post<ExportStatus>(s(d) + '/exports'),
   latestExport: (d: string) => get<ExportStatus>(s(d) + '/exports/latest'),
   exportDownloadUrl: (d: string) => s(d) + '/exports/latest/download',
+};
+
+/* ---------- Teams ---------- */
+export const teams = {
+  update: (id: string, name: string) => put(`/api/teams/${enc(id)}`, { name }),
+  members: (id: string) => get<Members>(`/api/teams/${enc(id)}/members`),
+  updateMember: (id: string, userId: number, role: Role) => put(`/api/teams/${enc(id)}/members/${userId}`, { role }),
+  removeMember: (id: string, userId: number) => del(`/api/teams/${enc(id)}/members/${userId}`),
+  invite: (id: string, b: { email: string; role: Role }) => post(`/api/teams/${enc(id)}/invitations`, b),
+  cancelInvitation: (id: string, inv: string) => del(`/api/teams/${enc(id)}/invitations/${enc(inv)}`),
 };
 
 /* ---------- Stats API v1 ---------- */

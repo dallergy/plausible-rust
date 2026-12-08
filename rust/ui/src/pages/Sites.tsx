@@ -28,11 +28,11 @@ export function Sites({ initials, adding }: { initials?: string; adding?: boolea
         <Link class="btn btn-primary" href="/sites/new" style={{ textDecoration: 'none' }}><Icon name="plus" size={15} stroke={2.2} />Add website</Link>
       </div>
 
-      {(inv.data || []).map((i) => <div key={i.id} class="card notice" style={{ borderRadius: 14 }}>
+      {(inv.data || []).map((i) => <div key={i.invitation_id} class="card notice" style={{ borderRadius: 14 }}>
         <span aria-hidden="true" class="cc" style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--soft)', color: 'var(--accent-ink)', border: 0 }}><Icon name="mail" /></span>
-        <div style={{ flex: 1, minWidth: 220 }}><strong style={{ fontWeight: 600 }}>You were invited to {i.domain}</strong><span class="muted"> as {i.role}, by {i.invited_by}</span></div>
-        <button class="btn btn-sm" onClick={() => api.rejectInvitation(i.id).then(inv.refresh)}>Decline</button>
-        <button class="btn btn-sm btn-accent" onClick={() => api.acceptInvitation(i.id).then(() => { inv.refresh(); list.refresh(); toast(`Added ${i.domain}`); })}>Accept</button>
+        <div style={{ flex: 1, minWidth: 220 }}><strong style={{ fontWeight: 600 }}>{i.type === 'transfer' ? `${i.inviter || 'Someone'} wants to transfer ${i.site} to you` : `You were invited to ${i.type === 'team' ? (i.team?.name || 'a team') : i.site}`}</strong>{i.type !== 'transfer' && <span class="muted"> as {i.role}{i.inviter ? `, by ${i.inviter}` : ''}</span>}</div>
+        <button class="btn btn-sm" onClick={() => api.rejectInvitation(i.invitation_id).then(inv.refresh)}>Decline</button>
+        <button class="btn btn-sm btn-accent" onClick={() => api.acceptInvitation(i.invitation_id).then(() => { inv.refresh(); list.refresh(); toast('Invitation accepted'); }).catch((x) => toast(x.message))}>Accept</button>
       </div>)}
 
       <ErrorNote error={list.error} />

@@ -31,10 +31,10 @@ const CHANGE: Record<string, number> = { visitors: 12.4, visits: 9.8, pageviews:
 const FACTOR: Record<string, number> = { realtime: 0.0009, day: 0.034, '7d': 0.24, '30d': 1, month: 0.27, '12mo': 11.4, all: 20.1, custom: 1 };
 
 const state = {
-  me: { id: 1, name: 'Sam Rivera', email: 'you@acme.com', theme: localStorage.getItem('pl-theme') || 'system', totp_enabled: false, email_verified: true, csrf: 'mock' } as Record<string, unknown>,
+  me: { id: 1, name: 'Sam Rivera', email: 'you@acme.com', theme: localStorage.getItem('pl-theme') || 'system', totp_enabled: false, email_verified: true, csrf: 'mock', teams: [{ identifier: 't1', name: 'Acme', role: 'owner', setup_complete: true }] } as Record<string, unknown>,
   loggedIn: !new URLSearchParams(location.search).has('loggedout'),
   sites: [
-    { domain: 'acme.com', timezone: 'Europe/Berlin', role: 'owner', pinned: true, public: false, installation: { extensions: { 'outbound-links': true, 'file-downloads': true } } },
+    { domain: 'acme.com', timezone: 'Europe/Berlin', role: 'owner', pinned: true, public: false, installation: { installation_type: 'manual', outbound_links: true, file_downloads: true }, has_imported_data: true },
     { domain: 'docs.acme.com', timezone: 'UTC', role: 'owner', pinned: false, public: true },
     { domain: 'blog.acme.com', timezone: 'UTC', role: 'admin', pinned: false, public: false },
   ] as Record<string, unknown>[],
@@ -42,9 +42,10 @@ const state = {
   funnels: [{ id: 1, name: 'Signup flow', steps: [{ goal_id: 3, name: 'Visit /pricing' }, { goal_id: 1, name: 'Signup' }, { goal_id: 2, name: 'Purchase' }] }] as Record<string, unknown>[],
   props: ['plan', 'author'],
   links: [{ slug: 'k3j2', name: 'Investors', url: location.origin + '/share/acme.com?auth=k3j2', password_protected: true, inserted_at: '2026-10-02T10:00:00Z' }] as Record<string, unknown>[],
-  members: [{ id: 1, name: 'Sam Rivera', email: 'you@acme.com', role: 'owner' }, { id: 2, name: 'Priya Raman', email: 'priya@acme.com', role: 'admin' }, { id: 'inv1', email: 'lena@acme.com', role: 'viewer', pending: true, inserted_at: new Date(Date.now() - 2 * 864e5).toISOString() }] as Record<string, unknown>[],
+  members: [{ user_id: 1, name: 'Sam Rivera', email: 'you@acme.com', role: 'owner', guest: false }, { user_id: 2, name: 'Priya Raman', email: 'priya@acme.com', role: 'admin', guest: false }, { user_id: 3, name: 'Jonas Weber', email: 'jonas@agency.example', role: 'viewer', guest: true }] as Record<string, unknown>[],
+  invites: [{ invitation_id: 'inv1', email: 'lena@acme.com', role: 'viewer', inserted_at: new Date(Date.now() - 2 * 864e5).toISOString() }] as Record<string, unknown>[],
   shields: { ip: [{ id: 'a', value: '203.0.113.42', description: 'Office network' }], country: [], page: [{ id: 'b', value: '/admin/**' }], hostname: [] } as Record<string, Record<string, unknown>[]>,
-  reports: { weekly: ['you@acme.com', 'priya@acme.com'], monthly: [], spike: { threshold: 200, recipients: ['you@acme.com'] }, drop: null } as Record<string, unknown>,
+  reports: { weekly: { recipients: ['you@acme.com', 'priya@acme.com'] }, monthly: null, spike: { threshold: 200, recipients: ['you@acme.com'] }, drop: null } as Record<string, unknown>,
   imports: [
     { id: 1, source: 'google_analytics_4', label: 'Google Analytics 4 (properties/318402291)', start_date: '2021-01-01', end_date: '2024-03-14', status: 'completed', progress: null, pageviews: 5920000 },
     { id: 2, source: 'csv', label: 'CSV', start_date: '2024-03-15', end_date: '2024-11-30', status: 'completed', progress: null, pageviews: 2410000 },
@@ -69,19 +70,23 @@ async function handle(path: string, init: RequestInit = {}): Promise<Response> {
 
   if (url.pathname === '/api/auth/csrf') return json({ csrf: 'mock' });
   if (url.pathname === '/api/auth/me') { if (!state.loggedIn) return json({ error: 'Not logged in' }, 401); if (m === 'PUT') Object.assign(state.me, body); return json(state.me); }
-  if (url.pathname === '/api/auth/login') { if (body.password !== 'password1234') return json({ error: 'Wrong email or password' }, 401); state.loggedIn = true; return json(state.me.totp_enabled ? { totp_required: true } : { user: state.me }); }
-  if (url.pathname === '/api/auth/totp/verify') return body.code === '123456' || body.recovery_code ? json({ user: state.me }) : json({ error: 'That code is not right. Codes change every 30 seconds.' }, 422);
+  if (url.pathname === '/api/auth/login') { if (body.password !== 'password1234') return json({ error: 'Wrong email or password' }, 401); state.loggedIn = true; return json(state.me.totp_enabled ? { totp_required: true } : state.me); }
+  if (url.pathname === '/api/auth/totp/recovery') return json(state.me);
+  if (url.pathname === '/api/auth/totp/verify') return body.code === '123456' ? json(state.me) : json({ error: 'That code is not right. Codes change every 30 seconds.' }, 422);
+  if (url.pathname === '/api/auth/config') return json({ registration: 'open', first_launch: false, email_verification: true, mailer_configured: true });
+  if (seg[0] === 'api' && seg[1] === 'teams') return json(m === 'GET' ? { members: [{ user_id: 1, name: 'Sam Rivera', email: 'you@acme.com', role: 'owner' }, { user_id: 2, name: 'Priya Raman', email: 'priya@acme.com', role: 'admin' }], invitations: [] } : {});
   if (url.pathname === '/api/auth/logout') { state.loggedIn = false; return json({}); }
-  if (url.pathname === '/api/auth/register') return json({ verification_required: true });
-  if (url.pathname === '/api/auth/totp/setup') return json({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DP', otpauth_url: 'otpauth://totp/Analytics:you@acme.com?secret=JBSWY3DPEHPK3PXP' });
+  if (url.pathname === '/api/auth/register') return json({ ...state.me, email_verified: false });
+  if (url.pathname === '/api/auth/totp/setup') return json({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DP', otpauth_uri: 'otpauth://totp/Analytics:you@acme.com?secret=JBSWY3DPEHPK3PXP' });
   if (url.pathname === '/api/auth/totp/enable') { state.me.totp_enabled = true; return json({ recovery_codes: ['8f3k-2m9q', 'p4x7-1n6b', 'w2c9-7h3d', 'q8v1-5j2k', 'r6t3-9y4u', 'z1m8-3k7p'] }); }
   if (url.pathname === '/api/auth/totp/disable') { state.me.totp_enabled = false; return json({}); }
   if (url.pathname === '/api/auth/totp/recovery-codes') return json({ recovery_codes: ['a1b2-c3d4', 'e5f6-g7h8', 'i9j0-k1l2', 'm3n4-o5p6'] });
   if (url.pathname === '/api/auth/sessions') return json([{ id: '1', device: 'MacBook Pro · Chrome', location: 'Berlin, Germany', last_used_at: new Date().toISOString(), current: true }, { id: '2', device: 'iPhone · Safari', location: 'Berlin, Germany', last_used_at: new Date(Date.now() - 7200e3).toISOString(), current: false }]);
-  if (url.pathname === '/api/auth/api-keys') { if (m === 'POST') { const k = { id: Date.now(), name: body.name, key_prefix: 'pl_live_7f3c', inserted_at: new Date().toISOString(), last_used_at: null }; state.keys.unshift(k); return json({ id: k.id, key: 'pl_live_7f3c9a1e4b2d8f60c5a7e9b13d4f2a68' }); } return json(state.keys); }
+  if (url.pathname === '/api/auth/api-keys') { if (m === 'POST') { const k = { id: Date.now(), name: body.name, key_prefix: 'pl_live_7f3c', inserted_at: new Date().toISOString(), last_used_at: null }; state.keys.unshift(k); return json({ key: 'pl_live_7f3c9a1e4b2d8f60c5a7e9b13d4f2a68', key_prefix: 'pl_live_7f3c', name: body.name }); } return json(state.keys); }
   if (seg[0] === 'api' && seg[1] === 'auth') { if (seg[2] === 'api-keys' && m === 'DELETE') state.keys = state.keys.filter((k) => String(k.id) !== seg[3]); return json({}); }
 
-  if (url.pathname === '/api/sites/invitations') return json([{ id: 'i1', domain: 'shop.acme.com', role: 'viewer', invited_by: 'priya@acme.com' }]);
+  if (url.pathname === '/api/invitations') return json([{ invitation_id: 'i1', type: 'guest', site: 'shop.acme.com', role: 'viewer', inviter: 'priya@acme.com' }]);
+  if (seg[1] === 'invitations') return json({});
   if (url.pathname === '/api/sites') {
     if (m === 'POST') { if (!body.domain) return json({ errors: { domain: ['can\'t be blank'] } }, 422); state.sites.push({ domain: body.domain, timezone: body.timezone, role: 'owner', public: false }); return json(state.sites[state.sites.length - 1]); }
     return json(state.sites.map((s, k) => ({ ...s, visitors_24h: Math.round([1842, 968, 611, 12][k] ?? 0), change: [12.4, 4.1, -6.3, null][k] ?? null, series: Array.from({ length: 24 }, (_, i) => Math.round(60 * wave(i, k) * (1 + i / 60))) })));
@@ -101,11 +106,13 @@ async function handle(path: string, init: RequestInit = {}): Promise<Response> {
     if (sub === 'funnels' && seg[4] && m === 'GET') { const f = factor(p); const v = [12940, 3120, 402].map((x) => Math.round(x * f)); return json({ name: 'Signup flow', steps: ['Visit /pricing', 'Signup', 'Purchase'].map((n, i) => ({ name: n, visitors: v[i], conversion_rate: (v[i] / v[0]) * 100, dropoff: i ? v[i - 1] - v[i] : 0, dropoff_percentage: i ? (1 - v[i] / v[i - 1]) * 100 : 0 })) }); }
     if (sub === 'funnels') return list('funnels');
     if (sub === 'shared-links') return list('links', 'slug');
-    if (sub === 'members') { if (seg[4] === 'invitations') { state.members.push({ id: 'n' + Date.now(), email: body.email, role: body.role, pending: true, inserted_at: new Date().toISOString() }); return json({}); } return list('members'); }
-    if (sub === 'custom-props') { if (m === 'POST') state.props.push(body.key); if (m === 'DELETE') state.props = state.props.filter((k) => k !== seg[4]); return json(state.props); }
+    if (sub === 'invitations' || (sub === 'members' && seg[4] === 'invitations')) { if (m === 'DELETE') state.invites = state.invites.filter((i) => i.invitation_id !== seg[4]); else state.invites.push({ invitation_id: 'n' + Date.now(), email: body.email, role: body.role, inserted_at: new Date().toISOString() }); return json({}); }
+    if (sub === 'members') { if (m === 'GET') return json({ members: state.members, invitations: state.invites }); return list('members', 'user_id'); }
+    if (sub === 'tracker') { site.installation = body; return json(body); }
+    if (sub === 'custom-props') { if (m === 'POST') state.props.push(body.prop); if (m === 'DELETE') state.props = state.props.filter((k) => k !== seg[4]); return json(state.props); }
     if (sub === 'shields') { const k = seg[4]; if (m === 'POST') state.shields[k].push({ id: String(Date.now()), ...body }); if (m === 'DELETE') state.shields[k] = state.shields[k].filter((r) => r.id !== seg[5]); return json(state.shields[k]); }
     if (sub === 'email-reports') { if (m === 'PUT') state.reports = body; return json(state.reports); }
-    if (sub === 'integrations') return json({ connected: false, authorize_url: '#' });
+    if (sub === 'integrations') return json({ configured: true, connected: false });
     if (sub === 'plugin-tokens') return m === 'POST' ? json({ id: 'x', token: 'pl_plugin_4b2d8f60c5a7e9b1' }) : json([]);
     if (sub === 'imports') {
       if (seg[4] === 'csv') { const it = { id: Date.now(), source: 'csv', label: 'CSV', start_date: '2022-06-01', end_date: '2023-12-31', status: 'importing', progress: null, pageviews: null }; state.imports.push(it); setTimeout(() => Object.assign(it, { status: 'completed', pageviews: 1240000 }), 6000); return json({ import_id: it.id, start_date: it.start_date, end_date: it.end_date, clamped: false }); }

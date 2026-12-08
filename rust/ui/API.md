@@ -21,3 +21,6 @@ Invitations: `GET /api/sites/invitations`, and `POST .../:id/accept|reject`.
 - `DELETE imports/:id`, and `POST imports/ga4/authorize` returning `{redirect_url}`.
 - `POST exports`, then `GET exports/latest` returning `{status, filename, size_bytes, expires_at, download_url}`. The zip is at `GET exports/latest/download`.
 - GA4: `POST imports/ga4/authorize` returns `{redirect_url}`. Google's callback (`GET /auth/google/callback`) then redirects to `/:domain/settings/imports-exports?ga4=pick`. The UI calls `GET imports/ga4/properties`, which returns `{accounts: [{name, properties: [{name, id}]}]}`, and then `POST imports/ga4 {property}`. A 401 `ga4_session_expired` means the user has to sign in with Google again.
+
+The server's own reference is `rust/docs/app-api.md`, and that is the source of truth. Since commit be76ad8 the client follows it: members and invitations are separate lists, team members live under `/api/teams/:id`, email reports use `{recipients}` objects, tracker options go to `PUT /:d/tracker` with CE field names, and `/api/invitations` has `type` set to team, guest or transfer.
+Still needed from the server: `POST /api/sites/:d/integrations/gsc/authorize` returning `{redirect_url}`, per-step visitors for funnels, and the stats additions listed above.

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { sites as api, type Member, type Role, type Site } from '../../lib/api';
+import { sites as api, type Installation, type Role, type Site } from '../../lib/api';
 import { timeAgo } from '../../lib/format';
 import { useResource } from '../../lib/hooks';
 import { Link, navigate } from '../../lib/router';
@@ -43,11 +43,11 @@ export function SiteSettings({ domain, section, initials }: { domain: string; se
 
 function General({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) {
   const [domain, setDomain] = useState(site.domain); const [tz, setTz] = useState(site.timezone);
-  const [ext, setExt] = useState<Record<string, boolean>>(site.installation?.extensions || {});
+  const [ext, setExt] = useState<Installation>(site.installation || {});
   const [err, setErr] = useState<string | null>(null);
   const dirty = domain !== site.domain || tz !== site.timezone;
   const save = (e: Event) => { e.preventDefault(); setErr(null); api.update(site.domain, { domain, timezone: tz }).then((s) => { onSaved(s); toast('Saved'); }).catch((x) => setErr(x.message)); };
-  const toggle = (k: string, v: boolean) => { const next = { ...ext, [k]: v }; setExt(next); api.update(site.domain, { installation: { extensions: next } }).catch((x) => toast(x.message)); };
+  const toggle = (k: string, v: boolean) => { const next = { ...ext, [k]: v }; setExt(next); api.updateTracker(site.domain, { installation_type: ext.installation_type || 'manual', ...next }).catch((x) => { toast(x.message); setExt(ext); }); };
   const code = snippet(site.domain, ext);
   return <>
     <Card title="Site details" desc="The domain you track and the time zone your reports use.">
@@ -70,24 +70,30 @@ function General({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) 
   </>;
 }
 
-const ROLES: Role[] = ['admin', 'editor', 'viewer'];
+const ROLES: Role[] = ['editor', 'viewer'];
 function People({ domain }: { domain: string }) {
   const members = useResource(() => api.members(domain), [domain]);
   const [inviting, setInviting] = useState(false);
   const [email, setEmail] = useState(''); const [role, setRole] = useState<Role>('viewer'); const [err, setErr] = useState<string | null>(null);
-  return <Card title="People" desc="Who can see and manage this site." action={<button class="btn btn-primary" onClick={() => setInviting(true)}>Invite member</button>}>
+  return <Card title="People" desc="Team members see every team site. Guests see only this one." action={<button class="btn btn-primary" onClick={() => setInviting(true)}>Invite member</button>}>
     <ErrorNote error={members.error} />
-    {!members.data ? <Skeleton rows={3} h={48} /> : <div>{members.data.map((m: Member) => <div key={m.id} class="list-row">
-      <div class="main"><div style={{ fontWeight: 500 }}>{m.name || m.email}</div><div class="sub">{m.pending ? `Invited ${timeAgo(m.inserted_at)}` : m.email}</div></div>
-      {m.role === 'owner' ? <span class="badge">Owner</span> : <>
-        {m.pending && <span class="badge badge-accent">Pending</span>}
-        <select class="select" aria-label={`Role for ${m.email}`} value={m.role} onChange={(e) => api.updateMember(domain, m.id, (e.target as HTMLSelectElement).value as Role).then(members.refresh).catch((x) => toast(x.message))} style={{ width: 120, height: 32 }}>{ROLES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}</select>
-        <ConfirmButton label="Remove" title={`Remove ${m.email}?`} body="They lose access to this site right away." confirmLabel="Remove" onConfirm={() => api.removeMember(domain, m.id).then(members.refresh)} />
-      </>}
-    </div>)}</div>}
+    {!members.data ? <Skeleton rows={3} h={48} /> : <div>
+      {members.data.members.map((m) => <div key={m.user_id} class="list-row">
+        <div class="main"><div style={{ fontWeight: 500 }}>{m.name || m.email}</div><div class="sub">{m.email}{m.guest ? ' · guest' : ' · team member'}</div></div>
+        {m.role === 'owner' || !m.guest ? <span class="badge" style={{ textTransform: 'capitalize' }}>{m.role}</span> : <>
+          <select class="select" aria-label={`Role for ${m.email}`} value={m.role} onChange={(e) => api.updateMember(domain, m.user_id, (e.target as HTMLSelectElement).value as Role).then(members.refresh).catch((x) => toast(x.message))} style={{ width: 120, height: 32 }}>{ROLES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}</select>
+          <ConfirmButton label="Remove" title={`Remove ${m.email}?`} body="They lose access to this site right away." confirmLabel="Remove" onConfirm={() => api.removeMember(domain, m.user_id).then(members.refresh)} />
+        </>}
+      </div>)}
+      {members.data.invitations.map((i) => <div key={i.invitation_id} class="list-row">
+        <div class="main"><div style={{ fontWeight: 500 }}>{i.email}</div><div class="sub">Invited {timeAgo(i.inserted_at)} as {i.role}</div></div>
+        <span class="badge badge-accent">Pending</span>
+        <ConfirmButton label="Cancel" title={`Cancel the invitation to ${i.email}?`} body="The link in their email stops working." confirmLabel="Cancel invitation" onConfirm={() => api.cancelInvitation(domain, i.invitation_id).then(members.refresh)} />
+      </div>)}
+    </div>}
     {inviting && <Dialog title="Invite member" onClose={() => setInviting(false)}><form onSubmit={(e) => { e.preventDefault(); setErr(null); api.invite(domain, { email, role }).then(() => { setInviting(false); setEmail(''); members.refresh(); toast('Invitation sent'); }).catch((x) => setErr(x.message)); }}>
       <div class="dialog-body"><Field label="Email" error={err}><input class="input" type="email" required autoFocus value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} /></Field>
-        <Field label="Role" hint="Admins can change settings. Editors can add goals and annotations. Viewers only see stats."><select class="select" value={role} onChange={(e) => setRole((e.target as HTMLSelectElement).value as Role)}>{ROLES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}</select></Field></div>
+        <Field label="Role" hint="Editors can change settings, goals and imports. Viewers only see stats. To add admins, invite them to your team in account settings."><select class="select" value={role} onChange={(e) => setRole((e.target as HTMLSelectElement).value as Role)}>{ROLES.map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}</select></Field></div>
       <div class="dialog-foot"><button type="button" class="btn" onClick={() => setInviting(false)}>Cancel</button><button class="btn btn-primary">Send invitation</button></div></form></Dialog>}
   </Card>;
 }

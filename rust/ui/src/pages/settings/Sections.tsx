@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { sites as api, type EmailReports, type ExportStatus, type Goal, type ShieldKind, type SiteImport } from '../../lib/api';
+import { sites as api, shieldValue, type EmailReports, type ExportStatus, type Goal, type ShieldKind, type SiteImport } from '../../lib/api';
 import { fmtBytes, fmtDate, fmtNum, timeAgo } from '../../lib/format';
 import { useInterval, useResource } from '../../lib/hooks';
 import { Card, ConfirmButton, Dialog, ErrorNote, Field, Icon, Skeleton, Switch, toast } from '../../components/ui';
@@ -40,7 +40,7 @@ export function FunnelsSection({ domain }: { domain: string }) {
     <ErrorNote error={funnels.error} />
     {goals.data && goals.data.length < 2 && <div class="notice notice-accent">You need at least two goals to make a funnel.</div>}
     {!funnels.data ? <Skeleton rows={2} h={48} /> : funnels.data.length === 0 ? <div class="empty">No funnels yet.</div> :
-      <div>{funnels.data.map((f) => <div key={f.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{f.name}</div><div class="sub">{f.steps.map((s) => s.name).join(' → ')}</div></div>
+      <div>{funnels.data.map((f) => <div key={f.id} class="list-row"><div class="main"><div style={{ fontWeight: 500 }}>{f.name}</div><div class="sub">{f.steps.map((s) => s.display_name || s.name || s.event_name || (s.page_path ? `Visit ${s.page_path}` : 'Goal')).join(' → ')}</div></div>
         <span class="badge">{f.steps.length} steps</span>
         <ConfirmButton label="Delete" title={`Delete “${f.name}”?`} body="The funnel is removed from the dashboard. Its goals stay." confirmLabel="Delete funnel" onConfirm={() => api.deleteFunnel(domain, f.id).then(funnels.refresh)} /></div>)}</div>}
     {adding && <Dialog title="New funnel" onClose={() => setAdding(false)} footer={<><button class="btn" onClick={() => setAdding(false)}>Cancel</button>
@@ -77,10 +77,11 @@ export function IntegrationsSection({ domain }: { domain: string }) {
   const [fresh, setFresh] = useState<string | null>(null);
   return <>
     <Card title="Google Search Console" desc="Shows the search terms that brought visitors from Google."
-      action={gsc.data?.connected ? <span class="badge badge-good">Connected{gsc.data.property ? ` · ${gsc.data.property}` : ''}</span> : <a class="btn" href={gsc.data?.authorize_url || '#'} aria-disabled={!gsc.data?.authorize_url} style={{ textDecoration: 'none' }}>Connect with Google</a>}>
+      action={gsc.data?.connected ? <span class="badge badge-good">Connected{gsc.data.property ? ` · ${gsc.data.property}` : ''}</span> : <button class="btn" disabled={!gsc.data?.configured} onClick={() => api.gscAuthorize(domain).then((r) => location.assign(r.redirect_url)).catch((x) => toast(x.message))}>Connect with Google</button>}>
       <ErrorNote error={gsc.error} />
+      {gsc.data && !gsc.data.configured && <div class="notice notice-accent">Google isn’t set up on this server yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart.</div>}
     </Card>
-    <Card title="Plugins API tokens" desc="Tokens for the WordPress plugin and other integrations." action={<button class="btn btn-primary" onClick={() => api.addPluginToken(domain, 'Plugin token').then((r) => { setFresh(r.token); tokens.refresh(); }).catch((x) => toast(x.message))}>New token</button>}>
+    <Card title="Plugins API tokens" desc="Tokens for the WordPress plugin and other integrations." action={<button class="btn btn-primary" onClick={() => api.addPluginToken(domain, 'WordPress').then((r) => { setFresh(r.token); tokens.refresh(); }).catch((x) => toast(x.message))}>New token</button>}>
       {fresh && <div class="notice notice-accent"><strong>Copy this token now. It won't be shown again.</strong><code style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>{fresh}</code></div>}
       <ErrorNote error={tokens.error} />
       {!tokens.data ? <Skeleton rows={1} h={48} /> : tokens.data.length === 0 ? <div class="empty">No tokens yet.</div> :
@@ -97,8 +98,8 @@ export function EmailReportsSection({ domain }: { domain: string }) {
   const d = r.data;
   return <>
     <Card title="Email reports" desc="A summary of the week or month, sent to these addresses.">
-      <Recipients label="Weekly report" sub="Every Monday" list={d.weekly} onChange={(weekly) => save({ ...d, weekly })} />
-      <Recipients label="Monthly report" sub="On the 1st of each month" list={d.monthly} onChange={(monthly) => save({ ...d, monthly })} />
+      <Recipients label="Weekly report" sub="Every Monday" v={d.weekly} onChange={(weekly) => save({ ...d, weekly })} />
+      <Recipients label="Monthly report" sub="On the 1st of each month" v={d.monthly} onChange={(monthly) => save({ ...d, monthly })} />
     </Card>
     <Card title="Traffic alerts" desc="An email when current visitors jump above, or daily visitors fall below, a threshold.">
       <Alert label="Traffic spike" unit="current visitors, at least" v={d.spike} onChange={(spike) => save({ ...d, spike })} />
@@ -106,21 +107,28 @@ export function EmailReportsSection({ domain }: { domain: string }) {
     </Card>
   </>;
 }
-function Recipients({ label, sub, list, onChange }: { label: string; sub: string; list: string[]; onChange: (l: string[]) => void }) {
+function Recipients({ label, sub, v, onChange: set }: { label: string; sub: string; v: { recipients: string[] } | null; onChange: (v: { recipients: string[] } | null) => void }) {
   const [email, setEmail] = useState('');
+  const list = v?.recipients ?? [];
+  const onChange = (l: string[]) => set({ recipients: l });
   return <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-    <div class="row-flex"><div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{label}</div><div class="muted">{sub}</div></div><Switch label={label} checked={list.length > 0} onChange={(v) => onChange(v ? (list.length ? list : []) : [])} /></div>
-    <div class="row-flex">{list.map((e) => <span class="chip" key={e}>{e}<button aria-label={`Remove ${e}`} onClick={() => onChange(list.filter((x) => x !== e))}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
+    <div class="row-flex"><div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{label}</div><div class="muted">{sub}</div></div><Switch label={label} checked={!!v} onChange={(on) => set(on ? { recipients: list } : null)} /></div>
+    {v && <div class="row-flex">{list.map((e) => <span class="chip" key={e}>{e}<button aria-label={`Remove ${e}`} onClick={() => onChange(list.filter((x) => x !== e))}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
       <form onSubmit={(ev) => { ev.preventDefault(); if (email && !list.includes(email)) onChange([...list, email]); setEmail(''); }} style={{ display: 'flex', gap: 6 }}>
-        <input class="input" type="email" aria-label={`Add recipient to ${label}`} placeholder="Add email" value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} style={{ height: 32, width: 200 }} /><button class="btn btn-sm">Add</button></form></div>
+        <input class="input" type="email" aria-label={`Add recipient to ${label}`} placeholder="Add email" value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} style={{ height: 32, width: 200 }} /><button class="btn btn-sm">Add</button></form></div>}
   </div>;
 }
 function Alert({ label, unit, v, onChange }: { label: string; unit: string; v: EmailReports['spike']; onChange: (v: EmailReports['spike']) => void }) {
-  const [t, setT] = useState(String(v?.threshold ?? 10));
-  return <div class="row-flex" style={{ borderTop: '1px solid var(--line2)', paddingTop: 14, gap: 12 }}>
-    <div style={{ flex: 1, minWidth: 220 }}><div style={{ fontWeight: 600 }}>{label}</div><div class="muted">{v ? `Sends to ${v.recipients.length || 'no'} recipient${v.recipients.length === 1 ? '' : 's'}` : 'Off'}</div></div>
-    {v && <label class="row-flex muted" style={{ gap: 6 }}>{unit}<input class="input num" type="number" min={1} value={t} onInput={(e) => setT((e.target as HTMLInputElement).value)} onBlur={() => onChange({ ...v, threshold: Number(t) || 1 })} style={{ width: 90, height: 32 }} /></label>}
-    <Switch label={label} checked={!!v} onChange={(on) => onChange(on ? { threshold: Number(t) || 10, recipients: v?.recipients || [] } : null)} />
+  const [t, setT] = useState(String(v?.threshold ?? 10)); const [email, setEmail] = useState('');
+  return <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div class="row-flex" style={{ gap: 12 }}>
+      <div style={{ flex: 1, minWidth: 220 }}><div style={{ fontWeight: 600 }}>{label}</div><div class="muted">{v ? `Sends to ${v.recipients.length || 'no'} recipient${v.recipients.length === 1 ? '' : 's'}` : 'Off'}</div></div>
+      {v && <label class="row-flex muted" style={{ gap: 6 }}>{unit}<input class="input num" type="number" min={1} value={t} onInput={(e) => setT((e.target as HTMLInputElement).value)} onBlur={() => onChange({ ...v, threshold: Number(t) || 1 })} style={{ width: 90, height: 32 }} /></label>}
+      <Switch label={label} checked={!!v} onChange={(on) => onChange(on ? { threshold: Number(t) || 10, recipients: v?.recipients || [] } : null)} />
+    </div>
+    {v && <div class="row-flex">{v.recipients.map((e) => <span class="chip" key={e}>{e}<button aria-label={`Remove ${e}`} onClick={() => onChange({ ...v, recipients: v.recipients.filter((x) => x !== e) })}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
+      <form onSubmit={(ev) => { ev.preventDefault(); if (email && !v.recipients.includes(email)) onChange({ ...v, recipients: [...v.recipients, email] }); setEmail(''); }} style={{ display: 'flex', gap: 6 }}>
+        <input class="input" type="email" aria-label={`Add recipient to ${label}`} placeholder="Add email" value={email} onInput={(e) => setEmail((e.target as HTMLInputElement).value)} style={{ height: 32, width: 200 }} /><button class="btn btn-sm">Add</button></form></div>}
   </div>;
 }
 
@@ -144,8 +152,8 @@ export function ShieldsSection({ domain }: { domain: string }) {
       <button class="btn btn-primary">Add rule</button></form>
     <ErrorNote error={rules.error} />
     {!rules.data ? <Skeleton rows={2} h={48} /> : rules.data.length === 0 ? <div class="empty">No {def[1].toLowerCase()} blocked.</div> :
-      <div>{rules.data.map((r) => <div key={r.id} class="list-row"><div class="main"><div style={{ fontWeight: 500, fontFamily: kind === 'country' ? undefined : 'var(--mono)', fontSize: 13 }}>{r.value}</div>{r.description && <div class="sub">{r.description}</div>}</div>
-        <ConfirmButton label="Remove" title="Remove this rule?" body={<>Traffic matching <strong>{r.value}</strong> is counted again from now on.</>} confirmLabel="Remove rule" onConfirm={() => api.deleteShield(domain, kind, r.id).then(rules.refresh)} /></div>)}</div>}
+      <div>{rules.data.map((r) => <div key={r.id} class="list-row"><div class="main"><div style={{ fontWeight: 500, fontFamily: kind === 'country' ? undefined : 'var(--mono)', fontSize: 13 }}>{shieldValue(r)}</div>{r.description && <div class="sub">{r.description}</div>}</div>
+        <ConfirmButton label="Remove" title="Remove this rule?" body={<>Traffic matching <strong>{shieldValue(r)}</strong> is counted again from now on.</>} confirmLabel="Remove rule" onConfirm={() => api.deleteShield(domain, kind, r.id).then(rules.refresh)} /></div>)}</div>}
   </Card>;
 }
 

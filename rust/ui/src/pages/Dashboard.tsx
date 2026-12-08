@@ -93,8 +93,8 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
         <div class="spacer" />
         {range !== 'realtime' && range !== 'all' && <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }}>
           <input type="checkbox" checked={compare} onChange={() => setParam({ compare: compare ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Compare</label>}
-        <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
-          <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>
+        {site.data?.has_imported_data && <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
+          <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
         <div class="seg" role="group" aria-label="Date range">
           {RANGES.map((r) => <button key={r.key} aria-pressed={range === r.key} onClick={() => setParam({ period: r.key, date: null, interval: null })}>{r.label}</button>)}
           <button aria-pressed={range === 'custom'} aria-label="Custom range" onClick={() => setCustomOpen(true)}><Icon name="calendar" size={15} /></button>
