@@ -131,6 +131,8 @@ export const sites = {
   imports: (d: string) => get<SiteImport[]>(s(d) + '/imports'),
   importCsv: (d: string, files: FileList | File[]) => { const f = new FormData(); Array.from(files).forEach((x) => f.append('files[]', x)); return post<{ import_id: number; start_date: string; end_date: string; clamped: boolean }>(s(d) + '/imports/csv', f); },
   deleteImport: (d: string, id: number) => del(s(d) + `/imports/${id}`),
+  ga4Properties: (d: string) => get<{ accounts: { name: string; properties: { name: string; id: string }[] }[] }>(s(d) + '/imports/ga4/properties'),
+  ga4Import: (d: string, property: string) => post<{ import_id: number; start_date: string; end_date: string; clamped: boolean }>(s(d) + '/imports/ga4', { property }),
   ga4Authorize: (d: string) => post<{ redirect_url: string }>(s(d) + '/imports/ga4/authorize'),
   startExport: (d: string) => post<ExportStatus>(s(d) + '/exports'),
   latestExport: (d: string) => get<ExportStatus>(s(d) + '/exports/latest'),

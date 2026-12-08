@@ -20,3 +20,4 @@ Invitations: `GET /api/sites/invitations`, and `POST .../:id/accept|reject`.
 - `POST imports/csv` takes multipart `files[]`. It returns `{import_id, start_date, end_date, clamped}`, or 422 with `no_time_window|invalid_filename|import_in_progress`.
 - `DELETE imports/:id`, and `POST imports/ga4/authorize` returning `{redirect_url}`.
 - `POST exports`, then `GET exports/latest` returning `{status, filename, size_bytes, expires_at, download_url}`. The zip is at `GET exports/latest/download`.
+- GA4: `POST imports/ga4/authorize` returns `{redirect_url}`. Google's callback (`GET /auth/google/callback`) then redirects to `/:domain/settings/imports-exports?ga4=pick`. The UI calls `GET imports/ga4/properties`, which returns `{accounts: [{name, properties: [{name, id}]}]}`, and then `POST imports/ga4 {property}`. A 401 `ga4_session_expired` means the user has to sign in with Google again.

@@ -161,10 +161,11 @@ export function ImportsSection({ domain }: { domain: string }) {
   const upload = (files: FileList | null) => {
     if (!files || !files.length) return; setUploading(true); setErr(null);
     api.importCsv(domain, files).then((r) => { toast(r.clamped ? 'Import started. Dates that overlap your native stats were left out.' : 'Import started'); imports.refresh(); })
-      .catch((x) => setErr(x.code === 'no_time_window' ? 'Nothing to import: every date in these files already has native stats.' : x.code === 'invalid_filename' ? 'These files don’t look like a Plausible CSV export. Use the zip or the CSVs from it, with their original names.' : x.code === 'import_in_progress' ? 'Another import is still running. Try again when it finishes.' : x.message))
+      .catch((x) => setErr(importError(x)))
       .finally(() => { setUploading(false); if (fileRef.current) fileRef.current.value = ''; });
   };
-  useEffect(() => { const p = new URLSearchParams(location.search); if (p.get('ga4') === 'connected') toast('Google connected. Pick a property to import.'); }, []);
+  const [picking, setPicking] = useState(() => new URLSearchParams(location.search).get('ga4') === 'pick');
+  const importError = (x: { code?: string; message: string }) => x.code === 'no_time_window' ? 'Nothing to import: every date already has native stats.' : x.code === 'invalid_filename' ? 'These files don’t look like a Plausible CSV export. Use the zip or the CSVs from it, with their original names.' : x.code === 'import_in_progress' ? 'Another import is still running. Try again when it finishes.' : x.code === 'ga4_session_expired' ? 'The Google sign-in expired. Choose Continue with Google again.' : x.message;
   const status = (i: SiteImport) => i.status === 'completed' ? <span class="badge badge-good">✓ Completed</span> : i.status === 'failed' ? <span class="badge badge-bad" title={i.error || ''}>! Failed</span> :
     <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span class="badge badge-accent">↻ {i.status === 'pending' ? 'Queued' : `Importing${i.progress != null ? ' ' + Math.round(i.progress * 100) + '%' : '…'}`}</span>
       {i.progress != null && <span style={{ height: 4, borderRadius: 4, background: 'var(--line2)', overflow: 'hidden' }}><span style={{ display: 'block', height: '100%', width: i.progress * 100 + '%', background: 'var(--accent)' }} /></span>}</span>;
@@ -186,6 +187,8 @@ export function ImportsSection({ domain }: { domain: string }) {
       </div>
       {err && <div class="notice notice-error" role="alert">{err}</div>}
     </Card>
+    {picking && <Ga4Picker domain={domain} onClose={() => { setPicking(false); history.replaceState(null, '', location.pathname); }}
+      onStarted={(r) => { toast(r.clamped ? 'Import started. Dates that overlap your native stats were left out.' : 'Import started'); imports.refresh(); }} onError={(x) => setErr(importError(x))} />}
     <Card title="Existing imports" desc="Delete an import to remove only its rows. Use the Imported data switch on the dashboard to show or hide them.">
       <ErrorNote error={imports.error} />
       {!imports.data ? <Skeleton rows={2} h={52} /> : imports.data.length === 0 ? <div class="empty">No imports yet.</div> :
@@ -211,4 +214,23 @@ export function ImportsSection({ domain }: { domain: string }) {
       {exp.data?.status === 'failed' && <div class="notice notice-error">The last export failed. Try again, and check the server logs if it keeps failing.</div>}
     </Card>
   </>;
+}
+
+function Ga4Picker({ domain, onClose, onStarted, onError }: { domain: string; onClose: () => void; onStarted: (r: { clamped: boolean }) => void; onError: (x: { code?: string; message: string }) => void }) {
+  const props = useResource(() => api.ga4Properties(domain), [domain]);
+  const [pick, setPick] = useState(''); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (props.error) { onError(props.error as Error & { code?: string }); onClose(); } }, [props.error]);
+  return <Dialog title="Import from Google Analytics 4" onClose={onClose} footer={<><button class="btn" onClick={onClose}>Cancel</button>
+    <button class="btn btn-primary" disabled={!pick || busy} onClick={() => { setBusy(true); api.ga4Import(domain, pick).then((r) => { onStarted(r); onClose(); }).catch((x) => { onError(x); onClose(); }); }}>{busy ? 'Starting…' : 'Start import'}</button></>}>
+    <div class="dialog-body">
+      <p class="muted" style={{ margin: 0 }}>Pick the property that tracked {domain}. We import every day it has data, up to your first native pageview.</p>
+      {!props.data ? <Skeleton rows={3} h={40} /> : props.data.accounts.length === 0 ? <div class="empty">This Google account has no GA4 properties.</div> :
+        <div role="radiogroup" aria-label="GA4 property" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 360, overflowY: 'auto' }}>
+          {props.data.accounts.map((a) => <div key={a.name}><div class="col-head" style={{ padding: '0 4px 6px' }}>{a.name}</div>
+            {a.properties.map((p) => <label key={p.id} class="menu-item" style={{ cursor: 'pointer', justifyContent: 'flex-start' }}>
+              <input type="radio" name="ga4" value={p.id} checked={pick === p.id} onChange={() => setPick(p.id)} style={{ accentColor: 'var(--accent)' }} />
+              <span style={{ flex: 1, fontWeight: 500 }}>{p.name}</span><span class="muted num" style={{ fontSize: 12 }}>{p.id}</span></label>)}</div>)}
+        </div>}
+    </div>
+  </Dialog>;
 }

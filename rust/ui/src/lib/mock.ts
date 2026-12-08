@@ -109,7 +109,9 @@ async function handle(path: string, init: RequestInit = {}): Promise<Response> {
     if (sub === 'plugin-tokens') return m === 'POST' ? json({ id: 'x', token: 'pl_plugin_4b2d8f60c5a7e9b1' }) : json([]);
     if (sub === 'imports') {
       if (seg[4] === 'csv') { const it = { id: Date.now(), source: 'csv', label: 'CSV', start_date: '2022-06-01', end_date: '2023-12-31', status: 'importing', progress: null, pageviews: null }; state.imports.push(it); setTimeout(() => Object.assign(it, { status: 'completed', pageviews: 1240000 }), 6000); return json({ import_id: it.id, start_date: it.start_date, end_date: it.end_date, clamped: false }); }
-      if (seg[4] === 'ga4') return json({ redirect_url: '#' });
+      if (seg[4] === 'ga4' && seg[5] === 'authorize') return json({ redirect_url: location.pathname + '?ga4=pick' });
+      if (seg[4] === 'ga4' && seg[5] === 'properties') return json({ accounts: [{ name: 'Acme Inc', properties: [{ name: 'acme.com – GA4', id: 'properties/318402291' }, { name: 'docs.acme.com', id: 'properties/318402777' }] }] });
+      if (seg[4] === 'ga4') { const it = { id: Date.now(), source: 'google_analytics_4', label: `Google Analytics 4 (${body.property})`, start_date: '2020-01-01', end_date: '2020-12-31', status: 'importing', progress: 0.2, pageviews: null }; state.imports.push(it); setTimeout(() => Object.assign(it, { progress: 0.7 }), 3000); setTimeout(() => Object.assign(it, { status: 'completed', progress: null, pageviews: 880000 }), 7000); return json({ import_id: it.id, start_date: it.start_date, end_date: it.end_date, clamped: true }); }
       if (m === 'DELETE') { state.imports = state.imports.filter((i) => String(i.id) !== seg[4]); return json({}); }
       return json(state.imports);
     }
