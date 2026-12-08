@@ -51,7 +51,7 @@ fn push_filter(qb: &mut Qb<'_>, f: &Filter) {
     } else {
         " AND ("
     });
-    // Exact matches in one ANY(), wildcards as OR-ed LIKEs on the same expression.
+    // Exact matches in one ANY(), wildcards as OR-ed LIKE patterns on the same expression.
     let (wild, exact): (Vec<String>, Vec<String>) =
         f.values.iter().cloned().partition(|v| v.contains('*'));
     push_value_expr(qb, &f.column);
