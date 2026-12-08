@@ -15,11 +15,24 @@ use crate::config::Config;
 const BUNDLED_DB: &str = "/geo/dbip-country.mmdb";
 const REFRESH_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// `PERSISTENT_CACHE_DIR` if we can write to it, else a temp directory (re-downloaded on
+/// restart). Platforms such as bunny.net Magic Containers mount volumes we may not own.
+fn cache_dir(cfg: &Config) -> PathBuf {
+    let preferred = &cfg.persistent_cache_dir;
+    let probe = preferred.join(".write-test");
+    if std::fs::create_dir_all(preferred).is_ok() && std::fs::write(&probe, b"").is_ok() {
+        let _ = std::fs::remove_file(probe);
+        return preferred.clone();
+    }
+    let fallback = std::env::temp_dir().join("plausible");
+    let _ = std::fs::create_dir_all(&fallback);
+    tracing::warn!(dir = %preferred.display(), fallback = %fallback.display(), "cache dir not writable");
+    fallback
+}
+
 pub fn start(cfg: &Config, geo: Geo) {
     if let Some(key) = cfg.maxmind_license_key.clone() {
-        let path = cfg
-            .persistent_cache_dir
-            .join(format!("{}.mmdb", cfg.maxmind_edition));
+        let path = cache_dir(cfg).join(format!("{}.mmdb", cfg.maxmind_edition));
         if path.exists() {
             load(&geo, &path);
         }
