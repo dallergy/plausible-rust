@@ -2,6 +2,15 @@
 # Build from the repository root (the binary embeds files from ../priv):
 #   docker build -f rust/Dockerfile -t plausible-rs .
 
+# Web UI (rust/ui) and CE's tracker scripts (tracker/ -> priv/tracker/js), served from /static.
+FROM node:22-alpine AS web
+WORKDIR /src
+COPY tracker tracker
+RUN mkdir -p priv/tracker/js priv/tracker/installation_support && cd tracker && npm ci --no-audit --no-fund --ignore-scripts && node compile.js
+COPY rust/ui rust/ui
+RUN cd rust/ui && npm ci --no-audit --no-fund && npm run build
+RUN mkdir -p /static && cp -r /src/priv/tracker/js /static/tracker && cp -r /src/rust/ui/dist /static/ui
+
 FROM rust:1-alpine AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
@@ -26,6 +35,7 @@ RUN mkdir -p /geo /data /tmpdir && chmod 1777 /tmpdir && \
 FROM scratch
 COPY --from=build /plausible-rs /plausible-rs
 COPY --from=geo /geo /geo
+COPY --from=web /static /static
 COPY --from=geo --chown=65534:65534 /data /var/lib/plausible
 COPY --from=geo /tmpdir /tmp
 USER 65534:65534

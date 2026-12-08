@@ -75,3 +75,5 @@ plausible_db*
 
 # Rust build output
 /rust/target/
+/rust/ui/node_modules/
+/rust/ui/dist/

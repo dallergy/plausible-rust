@@ -10,6 +10,7 @@ mod crypto;
 mod geoip;
 mod remote_ip;
 mod sites;
+mod static_files;
 mod teams;
 mod web;
 
@@ -152,6 +153,7 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         secret_key_base: cfg.secret_key_base.clone(),
         trust_cdn_country: cfg.trust_cdn_country,
         web,
+        statics: std::sync::Arc::new(static_files::StaticConfig::from_env()),
     };
 
     let bg = spawn_background(pool.clone(), sites, ingestor.clone());

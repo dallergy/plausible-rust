@@ -337,10 +337,22 @@ async fn site_json(st: &AppState, a: &SiteAccess) -> Result<Value, ApiError> {
     .bind(a.site.id)
     .fetch_one(&st.pool)
     .await?;
+    // CE creates the tracker configuration (and its pa-<id> script) on first use.
+    sqlx::query(&format!(
+        "INSERT INTO tracker_script_configuration (id, site_id, inserted_at, updated_at)
+         VALUES ($1, $2, {NOW}, {NOW}) ON CONFLICT (site_id) DO NOTHING"
+    ))
+    .bind(format!("pa-{}", teams::nanoid()))
+    .bind(a.site.id)
+    .execute(&st.pool)
+    .await?;
     let tracker: Option<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(t) - 'id' - 'site_id' - 'inserted_at' - 'updated_at' FROM tracker_script_configuration t WHERE site_id = $1",
+        "SELECT to_jsonb(t) - 'site_id' - 'inserted_at' - 'updated_at'
+           || jsonb_build_object('script_url', $2 || '/js/' || t.id || '.js')
+         FROM tracker_script_configuration t WHERE site_id = $1",
     )
     .bind(a.site.id)
+    .bind(&st.web.base_url)
     .fetch_optional(&st.pool)
     .await?;
     let has_imports: bool = sqlx::query_scalar(

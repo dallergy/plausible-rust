@@ -26,6 +26,7 @@ pub struct AppState {
     /// Read the visitor country from `CDN-RequestCountryCode` (bunny.net) or `CF-IPCountry`.
     pub trust_cdn_country: bool,
     pub web: crate::web::Shared,
+    pub statics: Arc<crate::static_files::StaticConfig>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -44,6 +45,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::accounts::routes())
         .merge(crate::teams::routes())
         .merge(crate::sites::routes())
+        .route("/js/{file}", get(crate::static_files::tracker))
+        .fallback(crate::static_files::ui)
         .with_state(state)
 }
 

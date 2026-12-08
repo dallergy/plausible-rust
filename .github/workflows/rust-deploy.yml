@@ -3,7 +3,7 @@ name: plausible-rs image and Bunny deploy
 on:
   push:
     branches: [master]
-    paths: ["rust/**", "priv/ref_inspector/**", "priv/custom_sources.json", ".github/workflows/rust-deploy.yml"]
+    paths: ["rust/**", "tracker/**", "priv/ref_inspector/**", "priv/custom_sources.json", ".github/workflows/rust-deploy.yml"]
   workflow_dispatch:
 
 permissions:
