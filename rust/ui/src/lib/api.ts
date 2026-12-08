@@ -1,0 +1,152 @@
+// JSON client for the plausible-rs API. Every call is same-origin with the session cookie.
+// Shapes follow the agreements with the server and import/export threads; see rust/ui/API.md.
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public fields?: Record<string, string[]>) { super(message); }
+}
+
+type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
+let fetcher: Fetcher = (path, init) => fetch(path, { credentials: 'same-origin', ...init });
+export function setFetcher(f: Fetcher) { fetcher = f; }
+
+let csrf: string | null = null;
+export function setCsrf(t: string | null | undefined) { if (t) csrf = t; }
+async function csrfToken(): Promise<string> {
+  if (csrf) return csrf;
+  try { const r = await fetcher('/api/auth/csrf', { headers: { accept: 'application/json' } }); const d = await r.json(); csrf = String(d.csrf ?? d.token ?? ''); } catch { csrf = ''; }
+  return csrf!;
+}
+
+async function req<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  const init: RequestInit = { method, headers };
+  if (method !== 'GET') headers['x-csrf-token'] = await csrfToken();
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) { init.body = JSON.stringify(body); headers['content-type'] = 'application/json'; }
+  const res = await fetcher(path, init);
+  const text = await res.text();
+  const data = text ? safeJson(text) : null;
+  if (!res.ok) {
+    if (res.status === 403 && method !== 'GET' && !retried) { csrf = null; return req<T>(method, path, body, true); }
+    const err = (data && typeof data === 'object' ? data : {}) as { error?: string; message?: string; errors?: Record<string, string[]> };
+    const fields = err.errors ? Object.entries(err.errors).map(([k, v]) => `${k} ${v.join(', ')}`).join('; ') : '';
+    throw new ApiError(res.status, String(err.error ?? res.status), String(err.message ?? err.error ?? (fields || res.statusText || 'Request failed')), err.errors);
+  }
+  return data as T;
+}
+function safeJson(t: string): unknown { try { return JSON.parse(t); } catch { return t; } }
+const enc = encodeURIComponent;
+export const get = <T>(p: string) => req<T>('GET', p);
+export const post = <T>(p: string, b?: unknown) => req<T>('POST', p, b ?? {});
+export const put = <T>(p: string, b?: unknown) => req<T>('PUT', p, b ?? {});
+export const del = <T>(p: string) => req<T>('DELETE', p);
+function qs(params: Record<string, string | number | boolean | undefined | null>) {
+  const s = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${k}=${enc(String(v))}`).join('&');
+  return s ? '?' + s : '';
+}
+
+/* ---------- Accounts ---------- */
+export type Theme = 'system' | 'light' | 'dark';
+export interface Me { id: number; name: string; email: string; theme: Theme; totp_enabled: boolean; email_verified?: boolean; csrf?: string }
+export const auth = {
+  me: () => get<Me>('/api/auth/me'),
+  updateMe: (b: { name?: string; theme?: Theme }) => put<Me>('/api/auth/me', b),
+  login: (email: string, password: string) => post<{ totp_required?: boolean; user?: Me }>('/api/auth/login', { email, password }),
+  totpVerify: (code: string, recovery = false) => post<{ user?: Me }>('/api/auth/totp/verify', recovery ? { recovery_code: code } : { code }),
+  logout: () => post('/api/auth/logout'),
+  register: (b: { name: string; email: string; password: string }) => post<{ verification_required?: boolean }>('/api/auth/register', b),
+  verifyEmail: (code: string) => post('/api/auth/verify-email', { code }),
+  resendVerification: () => post('/api/auth/verify-email/resend'),
+  requestReset: (email: string) => post('/api/auth/password-reset/request', { email }),
+  confirmReset: (token: string, password: string) => post('/api/auth/password-reset/confirm', { token, password }),
+  changePassword: (current_password: string, password: string) => put('/api/auth/password', { current_password, password }),
+  changeEmail: (email: string, current_password: string) => put('/api/auth/email', { email, current_password }),
+  totpSetup: () => post<{ secret: string; otpauth_url: string }>('/api/auth/totp/setup'),
+  totpEnable: (code: string) => post<{ recovery_codes: string[] }>('/api/auth/totp/enable', { code }),
+  totpDisable: (password: string) => post('/api/auth/totp/disable', { password }),
+  recoveryCodes: (password: string) => post<{ recovery_codes: string[] }>('/api/auth/totp/recovery-codes', { password }),
+  sessions: () => get<{ id: string; device: string; location?: string; last_used_at: string; current: boolean }[]>('/api/auth/sessions'),
+  logoutOthers: () => del('/api/auth/sessions/others'),
+  apiKeys: () => get<{ id: number; name: string; key_prefix: string; inserted_at: string; last_used_at?: string | null }[]>('/api/auth/api-keys'),
+  createApiKey: (name: string) => post<{ id: number; key: string }>('/api/auth/api-keys', { name }),
+  deleteApiKey: (id: number) => del(`/api/auth/api-keys/${id}`),
+  deleteAccount: (password: string) => post('/api/auth/delete', { password }),
+};
+
+/* ---------- Sites ---------- */
+export type Role = 'owner' | 'admin' | 'editor' | 'viewer' | 'billing';
+export interface SiteSummary { domain: string; timezone: string; role: Role; pinned?: boolean; visitors_24h?: number; change?: number | null; series?: number[] }
+export interface Site { domain: string; timezone: string; public: boolean; role: Role; installation?: { extensions?: Record<string, boolean> } }
+export interface Invitation { id: string; domain: string; role: Role; invited_by: string }
+export interface Goal { id: number; event_name?: string | null; page_path?: string | null; currency?: string | null; display_name?: string }
+export interface Funnel { id: number; name: string; steps: { goal_id: number; name: string }[] }
+export interface FunnelResult { name: string; steps: { name: string; visitors: number; conversion_rate: number; dropoff: number; dropoff_percentage: number }[] }
+export interface SharedLink { slug: string; name: string; url: string; password_protected: boolean; inserted_at: string }
+export interface Member { id: number | string; name?: string; email: string; role: Role; pending?: boolean; inserted_at?: string }
+export type ShieldKind = 'ip' | 'country' | 'page' | 'hostname';
+export interface ShieldRule { id: string; value: string; description?: string; action?: 'deny' | 'allow' }
+export interface EmailReports { weekly: string[]; monthly: string[]; spike?: { threshold: number; recipients: string[] } | null; drop?: { threshold: number; recipients: string[] } | null }
+export interface SiteImport { id: number; source: 'csv' | 'google_analytics_4' | 'universal_analytics' | 'noop'; label: string; start_date: string; end_date: string; status: 'pending' | 'importing' | 'completed' | 'failed'; progress: number | null; pageviews: number | null; error?: string | null }
+export interface ExportStatus { status: 'none' | 'preparing' | 'ready' | 'failed'; filename?: string; size_bytes?: number; expires_at?: string; download_url?: string }
+
+const s = (d: string) => `/api/sites/${enc(d)}`;
+export const sites = {
+  list: () => get<SiteSummary[]>('/api/sites?stats=24h'),
+  create: (b: { domain: string; timezone: string }) => post<Site>('/api/sites', b),
+  get: (d: string) => get<Site>(s(d)),
+  update: (d: string, b: Partial<Pick<Site, 'domain' | 'timezone' | 'public'>> & { installation?: Site['installation'] }) => put<Site>(s(d), b),
+  remove: (d: string) => del(s(d)),
+  pin: (d: string, pinned: boolean) => put(s(d) + '/pin', { pinned }),
+  resetStats: (d: string) => post(s(d) + '/reset-stats'),
+  transfer: (d: string, email: string) => post(s(d) + '/transfer', { email }),
+  invitations: () => get<Invitation[]>('/api/sites/invitations'),
+  acceptInvitation: (id: string) => post(`/api/sites/invitations/${enc(id)}/accept`),
+  rejectInvitation: (id: string) => post(`/api/sites/invitations/${enc(id)}/reject`),
+  goals: (d: string) => get<Goal[]>(s(d) + '/goals'),
+  addGoal: (d: string, b: Omit<Goal, 'id'>) => post<Goal>(s(d) + '/goals', b),
+  deleteGoal: (d: string, id: number) => del(s(d) + `/goals/${id}`),
+  funnels: (d: string) => get<Funnel[]>(s(d) + '/funnels'),
+  addFunnel: (d: string, b: { name: string; steps: { goal_id: number }[] }) => post<Funnel>(s(d) + '/funnels', b),
+  deleteFunnel: (d: string, id: number) => del(s(d) + `/funnels/${id}`),
+  funnelResult: (d: string, id: number, period: Record<string, string>) => get<FunnelResult>(s(d) + `/funnels/${id}` + qs(period)),
+  props: (d: string) => get<string[]>(s(d) + '/custom-props'),
+  addProp: (d: string, key: string) => post(s(d) + '/custom-props', { key }),
+  deleteProp: (d: string, key: string) => del(s(d) + `/custom-props/${enc(key)}`),
+  sharedLinks: (d: string) => get<SharedLink[]>(s(d) + '/shared-links'),
+  addSharedLink: (d: string, b: { name: string; password?: string }) => post<SharedLink>(s(d) + '/shared-links', b),
+  deleteSharedLink: (d: string, slug: string) => del(s(d) + `/shared-links/${enc(slug)}`),
+  members: (d: string) => get<Member[]>(s(d) + '/members'),
+  invite: (d: string, b: { email: string; role: Role }) => post<Member>(s(d) + '/members/invitations', b),
+  updateMember: (d: string, id: Member['id'], role: Role) => put(s(d) + `/members/${enc(String(id))}`, { role }),
+  removeMember: (d: string, id: Member['id']) => del(s(d) + `/members/${enc(String(id))}`),
+  shields: (d: string, k: ShieldKind) => get<ShieldRule[]>(s(d) + `/shields/${k}`),
+  addShield: (d: string, k: ShieldKind, b: { value: string; description?: string }) => post<ShieldRule>(s(d) + `/shields/${k}`, b),
+  deleteShield: (d: string, k: ShieldKind, id: string) => del(s(d) + `/shields/${k}/${enc(id)}`),
+  emailReports: (d: string) => get<EmailReports>(s(d) + '/email-reports'),
+  updateEmailReports: (d: string, b: EmailReports) => put<EmailReports>(s(d) + '/email-reports', b),
+  gsc: (d: string) => get<{ connected: boolean; property?: string | null; authorize_url?: string }>(s(d) + '/integrations/gsc'),
+  pluginTokens: (d: string) => get<{ id: string; description: string; hint: string; inserted_at: string; last_used_at?: string | null }[]>(s(d) + '/plugin-tokens'),
+  addPluginToken: (d: string, description: string) => post<{ id: string; token: string }>(s(d) + '/plugin-tokens', { description }),
+  deletePluginToken: (d: string, id: string) => del(s(d) + `/plugin-tokens/${enc(id)}`),
+  imports: (d: string) => get<SiteImport[]>(s(d) + '/imports'),
+  importCsv: (d: string, files: FileList | File[]) => { const f = new FormData(); Array.from(files).forEach((x) => f.append('files[]', x)); return post<{ import_id: number; start_date: string; end_date: string; clamped: boolean }>(s(d) + '/imports/csv', f); },
+  deleteImport: (d: string, id: number) => del(s(d) + `/imports/${id}`),
+  ga4Authorize: (d: string) => post<{ redirect_url: string }>(s(d) + '/imports/ga4/authorize'),
+  startExport: (d: string) => post<ExportStatus>(s(d) + '/exports'),
+  latestExport: (d: string) => get<ExportStatus>(s(d) + '/exports/latest'),
+  exportDownloadUrl: (d: string) => s(d) + '/exports/latest/download',
+};
+
+/* ---------- Stats API v1 ---------- */
+export type Metric = 'visitors' | 'visits' | 'pageviews' | 'views_per_visit' | 'bounce_rate' | 'visit_duration' | 'events' | 'conversion_rate' | 'time_on_page' | 'scroll_depth';
+export interface StatsQuery { site_id: string; period: string; date?: string; filters?: string; with_imported?: boolean; auth?: string }
+type Agg = Record<string, { value: number; change?: number | null }>;
+export const stats = {
+  aggregate: (q: StatsQuery, metrics: Metric[], compare = true) =>
+    get<{ results: Agg }>('/api/v1/stats/aggregate' + qs({ ...q, metrics: metrics.join(','), compare: compare ? 'previous_period' : undefined })).then((r) => r.results),
+  timeseries: (q: StatsQuery, metric: Metric, interval: string) =>
+    get<{ results: Record<string, number | string | null>[] }>('/api/v1/stats/timeseries' + qs({ ...q, metrics: metric, interval })).then((r) => r.results),
+  breakdown: (q: StatsQuery, property: string, metrics: Metric[], limit = 9, page = 1) =>
+    get<{ results: Record<string, string | number | null>[] }>('/api/v1/stats/breakdown' + qs({ ...q, property, metrics: metrics.join(','), limit, page })).then((r) => r.results),
+  realtime: (site_id: string, auth?: string) => get<number>('/api/v1/stats/realtime/visitors' + qs({ site_id, auth })),
+};
