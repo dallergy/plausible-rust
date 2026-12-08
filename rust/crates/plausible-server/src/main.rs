@@ -9,6 +9,7 @@ mod config;
 mod crypto;
 mod geoip;
 mod remote_ip;
+mod reports;
 mod sites;
 mod static_files;
 mod teams;
@@ -142,11 +143,6 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         limiter: Default::default(),
     });
 
-    let mut runner = pl_db::jobs::Runner::new(pool.clone());
-    pl_mail::register_worker(&mut runner, mailer);
-    sites::register_workers(&mut runner, pool.clone());
-    let jobs = runner.spawn();
-
     let state = api::AppState {
         pool: pool.clone(),
         ingestor: ingestor.clone(),
@@ -154,6 +150,22 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
         trust_cdn_country: cfg.trust_cdn_country,
         web,
         statics: std::sync::Arc::new(static_files::StaticConfig::from_env()),
+    };
+
+    let mut runner = pl_db::jobs::Runner::new(pool.clone());
+    pl_mail::register_worker(&mut runner, mailer);
+    sites::register_workers(&mut runner, pool.clone());
+    reports::register_workers(&mut runner, state.clone());
+    let jobs = runner.spawn();
+    let cron = {
+        let st = state.clone();
+        tokio::spawn(async move {
+            let mut cron = reports::Cron::new();
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                cron.tick(&st).await;
+            }
+        })
     };
 
     let bg = spawn_background(pool.clone(), sites, ingestor.clone());
@@ -170,6 +182,7 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
     tracing::info!("shutting down; flushing buffers");
     bg.abort();
     jobs.abort();
+    cron.abort();
     // Dropping the last writer handle lets the writer flush and exit.
     drop(Arc::try_unwrap(ingestor).ok());
     let _ = tokio::time::timeout(Duration::from_secs(10), writer_join).await;

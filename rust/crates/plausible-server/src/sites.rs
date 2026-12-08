@@ -1473,7 +1473,9 @@ async fn gsc_status(
             .fetch_optional(&st.pool)
             .await
             .unwrap_or(None);
-    let configured = std::env::var("GOOGLE_CLIENT_ID").is_ok_and(|v| !v.is_empty());
+    // NOT YET PORTED: the GSC OAuth flow (and Search Terms) lands with stats parity; until
+    // then the UI keeps the connect button disabled.
+    let configured = false;
     Ok(Json(json!({
         "configured": configured,
         "connected": row.is_some(),

@@ -32,14 +32,35 @@ fn to_text(html: &str) -> String {
         rest = after[(text_end + 4).min(after.len())..].to_string();
     }
     out.push_str(&rest);
-    out.replace("&amp;", "&")
+    // Drop any remaining tags; list items and table rows become lines.
+    let out = out
+        .replace("<li>", "- ")
+        .replace("</tr>", "\n")
+        .replace("</td><td", " </td><td");
+    let mut plain = String::with_capacity(out.len());
+    let mut in_tag = false;
+    for ch in out.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            c if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    let lines: Vec<String> = plain.lines().map(|l| l.trim().to_string()).collect();
+    let mut compact: Vec<String> = vec![];
+    for l in lines {
+        if l.is_empty() && compact.last().is_some_and(|p: &String| p.is_empty()) {
+            continue;
+        }
+        compact.push(l);
+    }
+    compact
+        .join("\n")
+        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
-        .lines()
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn greet(name: Option<&str>) -> String {
@@ -368,4 +389,156 @@ mod tests {
             .text
             .contains("Click here (https://a.example/password/reset?token=t)"));
     }
+}
+
+/// (label, visitors) rows for report lists.
+pub type Rows<'a> = &'a [(String, i64)];
+
+fn visitor_list(rows: Rows, prep: &str) -> String {
+    rows.iter()
+        .map(|(l, v)| {
+            format!(
+                "<li><b>{v}</b> visitor{} {prep} <b>{}</b></li>",
+                if *v > 1 { "s" } else { "" },
+                esc(l)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn spike_notification(
+    c: &Ctx,
+    to: &str,
+    domain: &str,
+    current: i64,
+    sources: Rows,
+    pages: Rows,
+    dashboard: Option<&str>,
+) -> Email {
+    let mut body = format!(
+        "There are currently <b>{current}</b>\nvisitors\non <a href=\"https://{d}\">{d}</a>.<br />\n",
+        d = esc(domain)
+    );
+    if !sources.is_empty() {
+        body.push_str(&format!(
+            "<br /> The top sources for current visitors:<br />\n<ul>\n{}\n</ul>\n",
+            visitor_list(sources, "from")
+        ));
+    }
+    body.push_str(&format!(
+        "<br /> Your top pages being visited:<br />\n<ul>\n{}\n</ul>\n",
+        visitor_list(pages, "on")
+    ));
+    if let Some(l) = dashboard {
+        body.push_str(&format!("<br /> View dashboard {}\n", link(l, "here")));
+    }
+    body.push_str("<br /><br /> Congrats on the spike in traffic!\n<br /><br /> Plausible CE is funded by our cloud subscribers. If you\n<a href=\"https://plausible.io/?utm_medium=email&amp;utm_source=CE\">enjoy using Plausible</a>\nand know someone who might benefit from it, please spread the word.");
+    build(
+        c,
+        to,
+        None,
+        format!("Traffic spike on {domain}"),
+        "spike-notification",
+        body,
+    )
+}
+
+pub fn drop_notification(
+    c: &Ctx,
+    to: &str,
+    domain: &str,
+    current: i64,
+    dashboard: Option<&str>,
+    installation: Option<&str>,
+) -> Email {
+    let mut body = format!(
+        "We've recorded {current} visitors\non <a href=\"https://{d}\">{d}</a>\nin the last 12 hours.",
+        d = esc(domain)
+    );
+    if let Some(l) = dashboard {
+        body.push_str(&format!("<br /><br /> View dashboard {}.", link(l, "here")));
+    }
+    if let Some(l) = installation {
+        body.push_str(&format!(
+            "<br /><br /> Something looks off? Please\n{}\nto verify that Plausible has been integrated correctly.",
+            link(l, "review your installation")
+        ));
+    }
+    build(
+        c,
+        to,
+        None,
+        format!("Traffic drop on {domain}"),
+        "drop-notification",
+        body,
+    )
+}
+
+pub struct ReportStats<'a> {
+    /// (value, change in percent) as CE's compare: previous_period.
+    pub visitors: (i64, Option<i64>),
+    pub pageviews: (i64, Option<i64>),
+    pub bounce_rate: (i64, Option<i64>),
+    pub pages: Rows<'a>,
+    pub sources: Rows<'a>,
+    pub goals: Rows<'a>,
+}
+
+/// CE `stats_report`: subject "<Weekly|Month name> report for <domain>".
+pub fn stats_report(
+    c: &Ctx,
+    to: &str,
+    domain: &str,
+    report_name: &str,
+    date_label: &str,
+    s: &ReportStats,
+    dashboard: Option<&str>,
+    unsubscribe: &str,
+) -> Email {
+    let change = |ch: Option<i64>| match ch {
+        Some(v) if v > 0 => format!(" <span style=\"color:#15803d\">+{v}%</span>"),
+        Some(v) if v < 0 => format!(" <span style=\"color:#b91c1c\">{v}%</span>"),
+        Some(_) => " <span style=\"color:#6b7280\">0%</span>".into(),
+        None => String::new(),
+    };
+    let table = |title: &str, col: &str, rows: Rows| {
+        if rows.is_empty() {
+            return String::new();
+        }
+        let trs: String = rows
+            .iter()
+            .map(|(l, v)| format!("<tr><td style=\"padding:4px 0\">{}</td><td style=\"text-align:right\">{v}</td></tr>", esc(l)))
+            .collect();
+        format!("<br /><b>{title}</b><table style=\"width:100%;border-collapse:collapse\"><tr><th style=\"text-align:left\">{col}</th><th style=\"text-align:right\">Visitors</th></tr>{trs}</table>")
+    };
+    let mut body = format!(
+        "{report_name} report for <b>{}</b> ({}):<br /><br />\nUnique visitors: <b>{}</b>{}<br />\nTotal pageviews: <b>{}</b>{}<br />\nBounce rate: <b>{}%</b>{}<br />\n{}{}{}",
+        esc(domain),
+        esc(date_label),
+        s.visitors.0,
+        change(s.visitors.1),
+        s.pageviews.0,
+        change(s.pageviews.1),
+        s.bounce_rate.0,
+        change(s.bounce_rate.1),
+        table("Top sources", "Referrer", s.sources),
+        table("Top pages", "Page", s.pages),
+        table("Goals", "Goal", s.goals),
+    );
+    if let Some(d) = dashboard {
+        body.push_str(&format!("<br /><br />{}", link(d, "View dashboard")));
+    }
+    body.push_str(&format!(
+        "<br /><br />Don't want to receive these emails? {}.",
+        link(unsubscribe, "Unsubscribe")
+    ));
+    build(
+        c,
+        to,
+        None,
+        format!("{report_name} report for {domain}"),
+        &format!("{}-report", report_name.to_lowercase()),
+        body,
+    )
 }
