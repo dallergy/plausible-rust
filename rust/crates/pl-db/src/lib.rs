@@ -112,16 +112,64 @@ pub async fn ensure_partitions(pool: &PgPool, months_ahead: i32) -> anyhow::Resu
     Ok(())
 }
 
+/// Loads every site with its Shields rules (one query per rule table).
 pub async fn load_sites(pool: &PgPool) -> anyhow::Result<Vec<Site>> {
+    use std::collections::HashMap;
     let rows: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, domain, timezone FROM sites")
         .fetch_all(pool)
         .await?;
+    let mut shields: HashMap<i64, pl_core::Shields> = HashMap::new();
+    let ips: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT site_id, host(inet) FROM shield_rules_ip WHERE action = 'deny' AND inet IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (sid, ip) in ips {
+        if let Ok(a) = ip.parse() {
+            shields.entry(sid).or_default().ips.push(a);
+        }
+    }
+    let countries: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT site_id, upper(country_code) FROM shield_rules_country WHERE action = 'deny'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (sid, cc) in countries {
+        shields.entry(sid).or_default().countries.push(cc);
+    }
+    let pages: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT site_id, page_path_pattern FROM shield_rules_page WHERE action = 'deny'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (sid, re) in pages {
+        shields
+            .entry(sid)
+            .or_default()
+            .pages
+            .push(pl_core::Glob::from_ce_regex(&re));
+    }
+    let hosts: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT site_id, hostname_pattern FROM shield_rules_hostname WHERE action = 'allow'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (sid, re) in hosts {
+        shields
+            .entry(sid)
+            .or_default()
+            .hostnames
+            .get_or_insert_with(Vec::new)
+            .push(pl_core::Glob::from_ce_regex(&re));
+    }
     Ok(rows
         .into_iter()
-        .map(|(id, domain, timezone)| Site {
-            id,
-            domain,
-            timezone,
+        .map(|(id, domain, timezone)| {
+            let mut s = Site::new(id, domain, timezone);
+            if let Some(sh) = shields.remove(&id) {
+                s.shields = std::sync::Arc::new(sh);
+            }
+            s
         })
         .collect())
 }
@@ -146,11 +194,7 @@ pub async fn create_site(
     .fetch_one(pool)
     .await?;
     notify_sites_changed(pool).await?;
-    Ok(Site {
-        id,
-        domain: domain.into(),
-        timezone: timezone.into(),
-    })
+    Ok(Site::new(id, domain.into(), timezone.into()))
 }
 
 pub const SITES_CHANNEL: &str = "plausible_sites";

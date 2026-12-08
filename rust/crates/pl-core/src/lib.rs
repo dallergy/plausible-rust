@@ -9,6 +9,155 @@ pub struct Site {
     pub id: i64,
     pub domain: String,
     pub timezone: String,
+    /// CE Shields rules, applied at ingestion.
+    #[serde(skip)]
+    pub shields: std::sync::Arc<Shields>,
+}
+
+impl Site {
+    pub fn new(id: i64, domain: String, timezone: String) -> Self {
+        Self {
+            id,
+            domain,
+            timezone,
+            shields: Default::default(),
+        }
+    }
+}
+
+/// A site's Shields (CE `Plausible.Shields`): IP and country deny lists, page deny patterns,
+/// and an optional hostname allow list. Patterns are CE's stored regexes, which are always an
+/// escaped literal with `.*` wildcards, so they are matched as globs without a regex engine.
+#[derive(Debug, Default)]
+pub struct Shields {
+    pub ips: Vec<std::net::IpAddr>,
+    pub countries: Vec<String>,
+    pub pages: Vec<Glob>,
+    /// None = no hostname rules (all allowed).
+    pub hostnames: Option<Vec<Glob>>,
+}
+
+impl Shields {
+    pub fn is_empty(&self) -> bool {
+        self.ips.is_empty()
+            && self.countries.is_empty()
+            && self.pages.is_empty()
+            && self.hostnames.is_none()
+    }
+    pub fn ip_blocked(&self, ip: &str) -> bool {
+        !self.ips.is_empty()
+            && ip
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|a| self.ips.contains(&a))
+    }
+    /// CE checks the unknown country code "ZZ" when geolocation found nothing.
+    pub fn country_blocked(&self, cc: &str) -> bool {
+        let cc = if cc.is_empty() { "ZZ" } else { cc };
+        self.countries.iter().any(|c| c.eq_ignore_ascii_case(cc))
+    }
+    pub fn page_blocked(&self, path: &str) -> bool {
+        self.pages.iter().any(|g| g.matches(path))
+    }
+    pub fn hostname_allowed(&self, host: &str) -> bool {
+        self.hostnames
+            .as_ref()
+            .is_none_or(|h| h.iter().any(|g| g.matches(host)))
+    }
+}
+
+/// Literal parts separated by "anything" wildcards.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glob(pub Vec<String>);
+
+impl Glob {
+    /// Parses CE's `^<Regex.escape(text) with * -> .*>$`.
+    pub fn from_ce_regex(re: &str) -> Glob {
+        let re = re.strip_prefix('^').unwrap_or(re);
+        let re = re.strip_suffix('$').unwrap_or(re);
+        let mut parts = vec![String::new()];
+        let mut chars = re.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => match chars.next() {
+                    Some('t') => parts.last_mut().unwrap().push('\t'),
+                    Some('n') => parts.last_mut().unwrap().push('\n'),
+                    Some(n) => parts.last_mut().unwrap().push(n),
+                    None => {}
+                },
+                '.' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    parts.push(String::new());
+                }
+                c => parts.last_mut().unwrap().push(c),
+            }
+        }
+        Glob(parts)
+    }
+
+    /// Text -> CE's stored regex: Regex.escape, then `*` (and `**`) become `.*`, anchored.
+    pub fn ce_regex_for(text: &str) -> String {
+        let mut out = String::from("^");
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '*' => {
+                    while chars.peek() == Some(&'*') {
+                        chars.next();
+                    }
+                    out.push_str(".*");
+                }
+                c if ".^$+?()[]{}|#-\\=!<>:".contains(c) => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                ' ' => out.push_str("\\ "),
+                '\t' => out.push_str("\\t"),
+                '\n' => out.push_str("\\n"),
+                c => out.push(c),
+            }
+        }
+        out.push('$');
+        out
+    }
+
+    pub fn matches(&self, s: &str) -> bool {
+        let p = &self.0;
+        if p.len() == 1 {
+            return s == p[0];
+        }
+        let (first, last) = (&p[0], &p[p.len() - 1]);
+        if !s.starts_with(first.as_str()) || !s[first.len()..].ends_with(last.as_str()) {
+            return false;
+        }
+        let mut rest = &s[first.len()..s.len() - last.len()];
+        for mid in &p[1..p.len() - 1] {
+            match rest.find(mid.as_str()) {
+                Some(i) => rest = &rest[i + mid.len()..],
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod shield_tests {
+    use super::*;
+
+    #[test]
+    fn ce_patterns_roundtrip() {
+        assert_eq!(Glob::ce_regex_for("/admin/**"), "^/admin/.*$");
+        assert_eq!(Glob::ce_regex_for("*.example.com"), "^.*\\.example\\.com$");
+        let g = Glob::from_ce_regex("^/admin/.*$");
+        assert!(g.matches("/admin/x/y") && g.matches("/admin/") && !g.matches("/admins"));
+        let h = Glob::from_ce_regex(&Glob::ce_regex_for("*.example.com"));
+        assert!(
+            h.matches("a.example.com") && !h.matches("example.com") && !h.matches("a.exampleXcom")
+        );
+        assert!(Glob::from_ce_regex("^/a$").matches("/a"));
+        let mid = Glob::from_ce_regex("^/a/.*/b/.*/c$");
+        assert!(mid.matches("/a/x/b/y/c") && !mid.matches("/a/x/c"));
+    }
 }
 
 /// One row of the `events` table. Field names mirror upstream `events_v2`.

@@ -1175,26 +1175,8 @@ async fn list_shields(
     Ok(Json(json!(rows)))
 }
 
-/// CE page/hostname patterns: `*` matches anything except "/", `**` anything.
 fn glob_to_regex(p: &str) -> String {
-    let mut out = String::from("^");
-    let mut chars = p.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '*' if chars.peek() == Some(&'*') => {
-                chars.next();
-                out.push_str(".*");
-            }
-            '*' => out.push_str("[^/]*"),
-            c if "\\.+?()[]{}|^$".contains(c) => {
-                out.push('\\');
-                out.push(c);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('$');
-    out
+    pl_core::Glob::ce_regex_for(p)
 }
 
 async fn add_shield(

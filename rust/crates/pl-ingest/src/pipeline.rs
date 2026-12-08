@@ -20,6 +20,11 @@ pub enum DropReason {
     NotFound,
     Bot,
     NoSessionForEngagement,
+    /// CE drop reasons from Shields.
+    SiteHostnameAllowlist,
+    SitePageBlocklist,
+    SiteIpBlocklist,
+    SiteCountryBlocklist,
 }
 
 #[derive(Debug, Default)]
@@ -122,6 +127,25 @@ impl Ingestor {
             if ua.is_bot {
                 out.dropped.push(DropReason::Bot);
                 continue;
+            }
+            // CE pipeline order: hostname allowlist, page, IP, then country after geolocation.
+            let sh = &site.shields;
+            if !sh.is_empty() {
+                let reason = if !sh.hostname_allowed(&req.hostname) {
+                    Some(DropReason::SiteHostnameAllowlist)
+                } else if sh.page_blocked(&req.pathname) {
+                    Some(DropReason::SitePageBlocklist)
+                } else if sh.ip_blocked(remote_ip) {
+                    Some(DropReason::SiteIpBlocklist)
+                } else if sh.country_blocked(&loc.country_code) {
+                    Some(DropReason::SiteCountryBlocklist)
+                } else {
+                    None
+                };
+                if let Some(r) = reason {
+                    out.dropped.push(r);
+                    continue;
+                }
             }
             let (uid, prev_uid) = {
                 let salts = self.salts.read().unwrap();

@@ -72,11 +72,7 @@ pub async fn site_role(
             let role = Role::from_ce(&team_role, guest_role.as_deref())?;
             let guest = team_role == "guest";
             Some(SiteAccess {
-                site: pl_core::Site {
-                    id,
-                    domain,
-                    timezone,
-                },
+                site: pl_core::Site::new(id, domain, timezone),
                 team_id,
                 user_id,
                 role,
