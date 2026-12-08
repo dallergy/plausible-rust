@@ -16,6 +16,7 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY priv/ref_inspector/referers.yml priv/ref_inspector/referers.yml
 COPY priv/custom_sources.json priv/custom_sources.json
+COPY priv/ga4-source-categories.csv priv/ga4-source-categories.csv
 COPY rust rust
 WORKDIR /src/rust
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
