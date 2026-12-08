@@ -24,7 +24,28 @@ services:
       TRUST_CDN_COUNTRY_HEADER: ${TRUST_CDN_COUNTRY_HEADER:-false}
       SITES: ${SITES:-}
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      # Same names as Plausible CE (https://github.com/plausible/community-edition/wiki/configuration)
+      BASE_URL: ${BASE_URL:-}
+      MAXMIND_LICENSE_KEY: ${MAXMIND_LICENSE_KEY:-}
+      MAXMIND_EDITION: ${MAXMIND_EDITION:-GeoLite2-City}
+      IP_GEOLOCATION_DB: ${IP_GEOLOCATION_DB:-}
+      # Accepted for compatibility; not used yet (accounts, email and Google are not ported).
+      TOTP_VAULT_KEY: ${TOTP_VAULT_KEY:-}
+      DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-}
+      ENABLE_EMAIL_VERIFICATION: ${ENABLE_EMAIL_VERIFICATION:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MAILER_ADAPTER: ${MAILER_ADAPTER:-}
+      MAILER_EMAIL: ${MAILER_EMAIL:-}
+      MAILER_NAME: ${MAILER_NAME:-}
+      SMTP_HOST_ADDR: ${SMTP_HOST_ADDR:-}
+      SMTP_HOST_PORT: ${SMTP_HOST_PORT:-}
+      SMTP_USER_NAME: ${SMTP_USER_NAME:-}
+      SMTP_USER_PWD: ${SMTP_USER_PWD:-}
+      SMTP_HOST_SSL_ENABLED: ${SMTP_HOST_SSL_ENABLED:-}
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    volumes:
+      - plausible-data:/var/lib/plausible
     ports:
       - "${HTTP_PORT:-8000}:8000"
     mem_limit: 64m
@@ -73,3 +94,4 @@ services:
 
 volumes:
   db-data:
+  plausible-data:

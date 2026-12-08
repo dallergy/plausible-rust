@@ -38,6 +38,7 @@ pub struct Ingestor {
     pub salts: RwLock<Salts>,
     pub sessions: SessionStore,
     pub writer: WriterHandle,
+    pub geo: crate::geo::Geo,
 }
 
 const CLICK_ID_PARAMS: &[&str] = &["gclid", "gbraid", "wbraid", "msclkid", "fbclid", "twclid"];
@@ -68,10 +69,17 @@ impl Ingestor {
         country: Option<&str>,
         now: PrimitiveDateTime,
     ) -> Outcome {
-        let country_code = country
-            .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
-            .map(|c| c.to_ascii_uppercase())
-            .unwrap_or_default();
+        // GeoIP database first (as upstream); the CDN country header only fills gaps.
+        let loc = self
+            .geo
+            .lookup(remote_ip)
+            .unwrap_or_else(|| crate::geo::Location {
+                country_code: country
+                    .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+                    .map(|c| c.to_ascii_uppercase())
+                    .unwrap_or_default(),
+                ..Default::default()
+            });
         let mut out = Outcome::default();
         // UA, source and UTM are per request, not per domain.
         let ua = ua::parse(user_agent);
@@ -147,8 +155,10 @@ impl Ingestor {
                 scroll_depth: req.scroll_depth,
                 engagement_time: req.engagement_time,
                 interactive: req.interactive,
-                country_code: country_code.clone(),
-                ..Default::default()
+                country_code: loc.country_code.clone(),
+                subdivision1_code: loc.subdivision1_code.clone(),
+                subdivision2_code: loc.subdivision2_code.clone(),
+                city_geoname_id: loc.city_geoname_id,
             };
             match self.sessions.on_event(&ev, prev_uid) {
                 Change::Upsert(s) => {

@@ -4,7 +4,8 @@
 # Postgres data, and a CDN endpoint in front of plausible-rs.
 #
 # Required env: BUNNYNET_API_KEY, IMAGE_TAG, POSTGRES_PASSWORD, SECRET_KEY_BASE
-# Optional env: SITES ("a.com:Asia/Kolkata,b.org"), ADMIN_API_KEY (Stats API key, 32+ chars),
+# Optional env: BASE_URL, MAXMIND_LICENSE_KEY, MAXMIND_EDITION (GeoLite2-City),
+#               SITES ("a.com:Asia/Kolkata,b.org"), ADMIN_API_KEY (Stats API key, 32+ chars),
 #               APP_NAME (plausible-rs), IMAGE (ghcr.io/dallergy/plausible-rust),
 #               BUNNY_REGION (auto: first of IN, SG, DE), VOLUME_GB (10)
 set -euo pipefail
@@ -75,7 +76,9 @@ body=$(jq -nc \
   --arg dh "$DOCKERHUB_REGISTRY" --arg ar "$APP_REGISTRY" \
   --arg ns "$img_ns" --arg img "$img_name" --arg tag "$IMAGE_TAG" \
   --arg pgpw "$POSTGRES_PASSWORD" --arg skb "$SECRET_KEY_BASE" \
-  --arg sites "${SITES:-}" --arg akey "${ADMIN_API_KEY:-}" '
+  --arg sites "${SITES:-}" --arg akey "${ADMIN_API_KEY:-}" \
+  --arg base "${BASE_URL:-}" --arg mmkey "${MAXMIND_LICENSE_KEY:-}" \
+  --arg mmed "${MAXMIND_EDITION:-GeoLite2-City}" '
 {
   name: $name,
   runtimeType: "shared",
@@ -108,7 +111,10 @@ body=$(jq -nc \
         {name: "PORT", value: "8000"},
         {name: "TRUST_CDN_COUNTRY_HEADER", value: "true"},
         {name: "SITES", value: $sites},
-        {name: "ADMIN_API_KEY", value: $akey}
+        {name: "ADMIN_API_KEY", value: $akey},
+        {name: "BASE_URL", value: $base},
+        {name: "MAXMIND_LICENSE_KEY", value: $mmkey},
+        {name: "MAXMIND_EDITION", value: $mmed}
       ],
       endpoints: [{displayName: "web", cdn: {isSslEnabled: true, portMappings: [{containerPort: 8000}]}}]
     }

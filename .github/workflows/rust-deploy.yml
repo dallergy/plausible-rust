@@ -63,6 +63,9 @@ jobs:
       SECRET_KEY_BASE: ${{ secrets.PLAUSIBLE_SECRET_KEY_BASE }}
       ADMIN_API_KEY: ${{ secrets.PLAUSIBLE_ADMIN_API_KEY }}
       SITES: ${{ vars.PLAUSIBLE_SITES }}
+      BASE_URL: ${{ vars.PLAUSIBLE_BASE_URL }}
+      MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
+      MAXMIND_EDITION: ${{ vars.MAXMIND_EDITION }}
       IMAGE: ghcr.io/${{ github.repository }}
       IMAGE_TAG: ${{ github.sha }}
     steps:

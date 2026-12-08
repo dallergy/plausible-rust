@@ -27,6 +27,10 @@ rand = "0.8"
 sha2 = "0.10"
 hex = "0.4"
 lru = "0.12"
+maxminddb = { version = "0.33", features = ["mmap"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
+flate2 = "1"
+tar = "0.4"
 
 pl-core = { path = "crates/pl-core" }
 pl-db = { path = "crates/pl-db" }

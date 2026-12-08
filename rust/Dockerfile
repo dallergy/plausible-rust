@@ -13,10 +13,23 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/rust/target \
     cargo build --release --locked && cp target/release/plausible-rs /plausible-rs
 
+# Default GeoIP data, as Plausible CE ships: DB-IP IP-to-Country Lite (CC BY 4.0,
+# https://db-ip.com). Optional: the build continues without it. MAXMIND_LICENSE_KEY or
+# IP_GEOLOCATION_DB replace it at runtime.
+FROM alpine:3 AS geo
+RUN mkdir -p /geo /data /tmpdir && chmod 1777 /tmpdir && \
+    for m in "$(date +%Y-%m)" "$(date -d "@$(( $(date +%s) - 2678400 ))" +%Y-%m)"; do \
+      wget -q -O /tmp/c.mmdb.gz "https://download.db-ip.com/free/dbip-country-lite-$m.mmdb.gz" \
+        && gunzip -c /tmp/c.mmdb.gz > /geo/dbip-country.mmdb && break; \
+    done; rm -f /tmp/c.mmdb.gz; ls -la /geo
+
 FROM scratch
 COPY --from=build /plausible-rs /plausible-rs
+COPY --from=geo /geo /geo
+COPY --from=geo --chown=65534:65534 /data /var/lib/plausible
+COPY --from=geo /tmpdir /tmp
 USER 65534:65534
-ENV PORT=8000 LISTEN_IP=0.0.0.0
+ENV PORT=8000 LISTEN_IP=0.0.0.0 PERSISTENT_CACHE_DIR=/var/lib/plausible
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/plausible-rs", "healthcheck"]
 ENTRYPOINT ["/plausible-rs"]

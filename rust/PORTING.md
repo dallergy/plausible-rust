@@ -18,6 +18,7 @@ harness that replays the same requests against upstream and this server.
 | `Stats.Legacy.LegacyQueryBuilder` (periods) | `pl-stats/src/period.rs` |
 | `Stats.SQL.Expression` (dimension labels) | `pl-stats::query::blank_label` |
 | `ExternalStatsController` | `plausible-server/src/api.rs` |
+| `Plausible.Ingestion.Geolocation`, `Plausible.Geo` | `pl-ingest/src/geo.rs`, `plausible-server/src/geoip.rs` |
 | `PlausibleWeb.RemoteIP` | `plausible-server/src/remote_ip.rs` |
 | `Auth.ApiKey.do_hash/1` | `plausible-server/src/auth.rs` |
 
@@ -34,7 +35,8 @@ harness that replays the same requests against upstream and this server.
 ## Not yet ported (scaffold)
 
 - Shields (IP/country/page/hostname), datacenter and threat IP lists, verification agent
-- GeoIP (MaxMind/DB-IP), acquisition channel, `path` prop sync for system events
+- City overrides (`Plausible.Ingestion.CityOverrides`), `A1` for anonymous VPN IPs,
+  acquisition channel, `path` prop sync for system events
 - API keys are not scoped to an owner: any valid key reads any site (no accounts yet)
 - Stats metrics: time_on_page, scroll_depth, conversion_rate, exit_rate, percentage;
   session metrics in event-level breakdowns; comparisons; imported data merge

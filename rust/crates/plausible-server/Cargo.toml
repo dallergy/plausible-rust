@@ -12,6 +12,10 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 hex.workspace = true
+flate2.workspace = true
+reqwest.workspace = true
+tar.workspace = true
+futures-util = { version = "0.3", default-features = false }
 mimalloc.workspace = true
 libmimalloc-sys.workspace = true
 pl-core.workspace = true

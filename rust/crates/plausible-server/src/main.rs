@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod config;
+mod geoip;
 mod remote_ip;
 
 use std::collections::HashMap;
@@ -76,12 +77,30 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
     refresh_sites(&pool, &sites).await?;
     let (current, previous) = pl_db::rotate_and_fetch_salts(&pool, rand::random()).await?;
 
+    if let Some(url) = &cfg.base_url {
+        tracing::info!(base_url = %url, "starting");
+    }
+    let unused: Vec<&str> = config::NOT_YET_USED
+        .iter()
+        .copied()
+        .filter(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+        .collect();
+    if !unused.is_empty() {
+        tracing::warn!(
+            ?unused,
+            "these Plausible CE settings are not supported yet and are ignored"
+        );
+    }
+    let geo = pl_ingest::geo::Geo::default();
+    geoip::start(&cfg, geo.clone());
+
     let (writer, writer_join) = pl_db::writer::spawn(pool.clone(), Default::default());
     let ingestor = Arc::new(Ingestor {
         sites: sites.clone(),
         salts: RwLock::new(Salts { current, previous }),
         sessions: SessionStore::new(cfg.session_cache_size),
         writer,
+        geo,
     });
 
     let state = api::AppState {

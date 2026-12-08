@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 lru.workspace = true
+maxminddb.workspace = true
 pl-core.workspace = true
 pl-db.workspace = true
 psl = "2"

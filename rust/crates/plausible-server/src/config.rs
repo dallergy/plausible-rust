@@ -9,12 +9,50 @@ pub struct Config {
     pub session_cache_size: usize,
     pub trust_cdn_country: bool,
     pub sites: String,
+    pub base_url: Option<String>,
+    pub maxmind_license_key: Option<String>,
+    pub maxmind_edition: String,
+    pub ip_geolocation_db: Option<String>,
+    pub persistent_cache_dir: std::path::PathBuf,
     pub admin_api_key: Option<String>,
 }
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
+
+fn non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Plausible CE variables that are accepted but have no effect yet, because the feature
+/// is not ported. Logged once at start so nobody assumes they work.
+pub const NOT_YET_USED: &[&str] = &[
+    "TOTP_VAULT_KEY",
+    "DISABLE_REGISTRATION",
+    "ENABLE_EMAIL_VERIFICATION",
+    "CLICKHOUSE_DATABASE_URL",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "GEONAMES_SOURCE_FILE",
+    "MAILER_ADAPTER",
+    "MAILER_EMAIL",
+    "MAILER_NAME",
+    "SMTP_HOST_ADDR",
+    "SMTP_HOST_PORT",
+    "SMTP_USER_NAME",
+    "SMTP_USER_PWD",
+    "SMTP_HOST_SSL_ENABLED",
+    "POSTMARK_API_KEY",
+    "MAILGUN_API_KEY",
+    "MAILGUN_DOMAIN",
+    "MAILGUN_BASE_URI",
+    "MANDRILL_API_KEY",
+    "SENDGRID_API_KEY",
+];
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
@@ -38,6 +76,13 @@ impl Config {
             worker_threads: env_or("WORKER_THREADS", "2").parse()?,
             session_cache_size: env_or("SESSION_CACHE_SIZE", "60000").parse()?,
             sites: env_or("SITES", ""),
+            base_url: non_empty("BASE_URL"),
+            maxmind_license_key: non_empty("MAXMIND_LICENSE_KEY"),
+            maxmind_edition: non_empty("MAXMIND_EDITION").unwrap_or_else(|| "GeoLite2-City".into()),
+            ip_geolocation_db: non_empty("IP_GEOLOCATION_DB"),
+            persistent_cache_dir: non_empty("PERSISTENT_CACHE_DIR")
+                .unwrap_or_else(|| "/var/lib/plausible".into())
+                .into(),
             admin_api_key: std::env::var("ADMIN_API_KEY")
                 .ok()
                 .filter(|k| k.len() >= 32),
