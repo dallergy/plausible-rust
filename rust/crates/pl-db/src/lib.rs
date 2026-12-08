@@ -15,7 +15,14 @@ pub use sqlx;
 /// Opens a small pool. Few connections keep both our RSS and Postgres' low.
 pub async fn connect(url: &str, max_connections: u32) -> anyhow::Result<PgPool> {
     let opts: PgConnectOptions = url
-        .parse::<PgConnectOptions>()?
+        .parse::<PgConnectOptions>()
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "DATABASE_URL is not a valid Postgres URL ({e}); expected \
+                 postgres://user:password@host:5432/dbname, with special characters in the \
+                 password percent-encoded"
+            )
+        })?
         .statement_cache_capacity(64)
         .log_statements(tracing::log::LevelFilter::Trace);
     // Retry for up to a minute: in containers the database often starts after us.

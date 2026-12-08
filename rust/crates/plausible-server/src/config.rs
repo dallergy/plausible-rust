@@ -44,10 +44,9 @@ impl Config {
         }
         let port = env_or("PORT", "8000");
         Ok(Self {
-            database_url: env_or(
-                "DATABASE_URL",
-                "postgres://postgres:postgres@localhost:5432/plausible",
-            ),
+            database_url: non_empty("DATABASE_URL").unwrap_or_else(|| {
+                "postgres://postgres:postgres@localhost:5432/plausible".to_string()
+            }),
             listen: env_or(
                 "LISTEN_ADDR",
                 &format!("{}:{port}", env_or("LISTEN_IP", "0.0.0.0")),
@@ -57,7 +56,13 @@ impl Config {
             worker_threads: env_or("WORKER_THREADS", "2").parse()?,
             session_cache_size: env_or("SESSION_CACHE_SIZE", "60000").parse()?,
             sites: env_or("SITES", ""),
-            base_url: non_empty("BASE_URL"),
+            base_url: match non_empty("BASE_URL") {
+                // CE requires a scheme; a bare host is the most common mistake.
+                Some(u) if !u.contains("://") => {
+                    anyhow::bail!("BASE_URL must start with http:// or https:// (got {u:?})")
+                }
+                other => other,
+            },
             maxmind_license_key: non_empty("MAXMIND_LICENSE_KEY"),
             maxmind_edition: non_empty("MAXMIND_EDITION").unwrap_or_else(|| "GeoLite2-City".into()),
             ip_geolocation_db: non_empty("IP_GEOLOCATION_DB"),
