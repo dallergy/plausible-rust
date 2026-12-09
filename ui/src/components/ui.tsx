@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { Link } from '../lib/router';
+import { Link, navigate } from '../lib/router';
 import { getTheme, isDark, setTheme } from '../lib/theme';
 import { auth } from '../lib/api';
 
@@ -147,11 +147,49 @@ export function Toaster() {
   return m ? <div class="toast" role="status">{m}</div> : null;
 }
 
+/** CE's settings tile (components/generic.ex `tile`): title and subtitle, a divider, then the content. */
 export function Card({ title, desc, action, children, danger }: { title: ComponentChildren; desc?: ComponentChildren; action?: ComponentChildren; children?: ComponentChildren; danger?: boolean }) {
-  return <section class="card card-pad">
-    <div class="card-head"><div><h2 class="card-title" style={danger ? { color: 'var(--bad)' } : undefined}>{title}</h2>{desc && <p class="card-desc">{desc}</p>}</div>{action}</div>
-    {children}
+  return <section class="shadow-sm bg-white dark:bg-gray-900 rounded-md">
+    <header class="relative py-4 px-6 flex flex-wrap items-start gap-3">
+      <div class="flex-1 min-w-[220px]">
+        <h2 class={'text-lg font-medium leading-7 m-0 ' + (danger ? 'text-red-600 dark:text-red-500' : 'text-gray-900 dark:text-gray-100')}>{title}</h2>
+        {desc && <div class="text-sm mt-px text-gray-500 dark:text-gray-400 leading-5">{desc}</div>}
+      </div>
+      {action}
+    </header>
+    {children != null && children !== false && <><div class="border-b border-gray-200 dark:border-gray-700 mx-6" /><div class="p-6 flex flex-col gap-4 text-gray-900 dark:text-gray-100">{children}</div></>}
   </section>;
+}
+
+/** CE's settings layouts (site_settings.html.heex / settings.html.heex): back link, title, sidebar, tiles. */
+export function SettingsLayout({ initials, back, title, sections, current, href, children }: {
+  initials?: string; back?: { href: string; label: string }; title: string; sections: [string, string][]; current: string; href: (k: string) => string; children: ComponentChildren;
+}) {
+  return <div class="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950">
+    <TopBar initials={initials} />
+    <main class="flex-1"><div class="container pt-6">
+      {back && <Link class="text-indigo-600 dark:text-indigo-500 font-semibold text-sm" href={back.href}>← {back.label}</Link>}
+      <div class="pb-5 border-b border-gray-200 dark:border-gray-750">
+        <h2 class="text-2xl font-bold leading-7 text-gray-900 dark:text-gray-100 sm:text-3xl sm:leading-9 sm:truncate m-0 mt-2">{title}</h2>
+      </div>
+      <div class="lg:grid lg:grid-cols-12 lg:gap-x-5 lg:mt-4">
+        <div class="lg:col-span-3">
+          <select class="lg:hidden mt-4 block w-full h-10 pl-3 pr-10 text-sm rounded-md border border-gray-300 dark:border-gray-750 bg-white dark:bg-gray-750 text-gray-900 dark:text-gray-100" aria-label="Section" value={current}
+            onChange={(e) => navigate(href((e.target as HTMLSelectElement).value))}>{sections.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <div class="hidden lg:block py-4 sticky top-0">
+            <div class="flex flex-col gap-0.5 -ml-2">
+              {sections.map(([k, l]) => <Link key={k} href={href(k)} aria-current={current === k ? 'page' : undefined}
+                class={'text-sm flex items-center px-2 py-2 leading-5 font-medium rounded-md transition ease-in-out duration-150 hover:no-underline ' + (current === k
+                  ? 'text-gray-900 dark:text-gray-100 bg-gray-150 font-semibold dark:bg-gray-850'
+                  : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-850')}>{l}</Link>)}
+            </div>
+          </div>
+        </div>
+        <div class="lg:col-span-9 lg:mt-4 mt-4 flex flex-col gap-6">{children}</div>
+      </div>
+    </div></main>
+    <Footer />
+  </div>;
 }
 
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: ComponentChildren }) {

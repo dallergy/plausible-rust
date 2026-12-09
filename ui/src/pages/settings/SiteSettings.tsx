@@ -2,8 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { sites as api, type Installation, type Role, type Site } from '../../lib/api';
 import { timeAgo } from '../../lib/format';
 import { useResource } from '../../lib/hooks';
-import { Link, navigate } from '../../lib/router';
-import { Card, ConfirmButton, Dialog, ErrorNote, Field, Icon, Skeleton, Switch, TopBar, toast } from '../../components/ui';
+import { navigate } from '../../lib/router';
+import { Card, ConfirmButton, Dialog, ErrorNote, Field, Icon, Skeleton, Switch, SettingsLayout, toast } from '../../components/ui';
 import { EXTENSIONS, snippet, TIMEZONES } from './shared';
 import { EmailReportsSection, FunnelsSection, GoalsSection, ImportsSection, IntegrationsSection, PropsSection, ShieldsSection } from './Sections';
 
@@ -14,14 +14,8 @@ export function SiteSettings({ domain, section, initials }: { domain: string; se
   const sec = SECTIONS.some((s) => s[0] === section) ? section : 'general';
   useEffect(() => { document.title = `Settings · ${domain}`; }, [domain]);
   const base = `/${encodeURIComponent(domain)}/settings/`;
-  return <>
-    <TopBar initials={initials}><Link class="btn btn-ghost" href={`/${encodeURIComponent(domain)}`}><Icon name="back" size={15} stroke={2} />Back to dashboard</Link></TopBar>
-    <div class="page" style={{ paddingTop: 28 }}>
-      <div style={{ marginBottom: 8 }}><div class="muted" style={{ fontSize: 13 }}>{domain}</div><h1 class="page-title">Site settings</h1></div>
-      <div class="split">
-        <select class="select nav-select show-sm" aria-label="Section" value={sec} onChange={(e) => navigate(base + (e.target as HTMLSelectElement).value)}>{SECTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <nav class="hide-sm" aria-label="Settings sections">{SECTIONS.map(([k, l]) => <Link key={k} href={base + k} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
-        <main>
+  return <SettingsLayout initials={initials} back={{ href: `/${encodeURIComponent(domain)}`, label: 'Back to stats' }} title={`Settings for ${domain}`}
+    sections={SECTIONS} current={sec} href={(k) => base + k}>
           <ErrorNote error={site.error} />
           {!site.data ? (site.error ? null : <Skeleton h={180} rows={2} />) : <>
             {sec === 'general' && <General site={site.data} onSaved={(s) => { site.setData(s); if (s.domain !== domain) navigate(`/${encodeURIComponent(s.domain)}/settings/general`, true); }} />}
@@ -36,10 +30,7 @@ export function SiteSettings({ domain, section, initials }: { domain: string; se
             {sec === 'imports-exports' && <ImportsSection domain={domain} />}
             {sec === 'danger-zone' && <DangerZone domain={domain} />}
           </>}
-        </main>
-      </div>
-    </div>
-  </>;
+  </SettingsLayout>;
 }
 
 function General({ site, onSaved }: { site: Site; onSaved: (s: Site) => void }) {

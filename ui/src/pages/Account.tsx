@@ -2,32 +2,22 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, teams, type Me, type Role, type Theme } from '../lib/api';
 import { timeAgo } from '../lib/format';
 import { useResource } from '../lib/hooks';
-import { Link, navigate } from '../lib/router';
+import { navigate } from '../lib/router';
 import { getTheme, setTheme } from '../lib/theme';
-import { Card, ConfirmButton, Dialog, ErrorNote, Field, Skeleton, Switch, TopBar, toast } from '../components/ui';
+import { Card, ConfirmButton, Dialog, ErrorNote, Field, Skeleton, Switch, SettingsLayout, toast } from '../components/ui';
 
 const SECTIONS: [string, string][] = [['preferences', 'Preferences'], ['security', 'Security'], ['team', 'Team'], ['api-keys', 'API keys'], ['danger-zone', 'Danger zone']];
 
 export function Account({ me, section, initials, onMe }: { me: Me; section: string; initials?: string; onMe: (m: Me) => void }) {
   const sec = SECTIONS.some((s) => s[0] === section) ? section : 'preferences';
   useEffect(() => { document.title = 'Account settings · Oxide Analytics'; }, []);
-  return <>
-    <TopBar initials={initials}><Link class="btn btn-ghost" href="/sites">← All sites</Link><button class="btn btn-ghost" onClick={() => auth.logout().finally(() => location.assign('/login'))}>Log out</button></TopBar>
-    <div class="page" style={{ paddingTop: 28 }}>
-      <h1 class="page-title" style={{ marginBottom: 8 }}>Account settings</h1>
-      <div class="split">
-        <select class="select nav-select show-sm" aria-label="Section" value={sec} onChange={(e) => navigate(`/settings/${(e.target as HTMLSelectElement).value}`)}>{SECTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <nav class="hide-sm" aria-label="Account sections">{SECTIONS.map(([k, l]) => <Link key={k} href={`/settings/${k}`} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
-        <main>
+  return <SettingsLayout initials={initials} back={{ href: '/sites', label: 'Back to sites' }} title="Settings" sections={SECTIONS} current={sec} href={(k) => `/settings/${k}`}>
           {sec === 'preferences' && <Preferences me={me} onMe={onMe} />}
           {sec === 'security' && <Security me={me} onMe={onMe} />}
           {sec === 'team' && <Team me={me} onMe={onMe} />}
           {sec === 'api-keys' && <ApiKeys />}
           {sec === 'danger-zone' && <Danger />}
-        </main>
-      </div>
-    </div>
-  </>;
+  </SettingsLayout>;
 }
 
 function Preferences({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {

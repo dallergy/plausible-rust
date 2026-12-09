@@ -3,33 +3,25 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, setCsrf, type Me } from '../lib/api';
 import { Link, navigate, useLocation } from '../lib/router';
 import { useResource } from '../lib/hooks';
-import { ThemeToggle, Field, Icon, Logo } from '../components/ui';
+import { Field, Footer, Icon, TopBar } from '../components/ui';
 
+/** CE's auth pages: the layout header, then a centred "focus box" card (components/generic.ex focus_box). */
 function Shell({ children, title }: { children: ComponentChildren; title: string }) {
   useEffect(() => { document.title = title + ' · Oxide Analytics'; }, [title]);
-  return <div style={{ minHeight: '100vh', display: 'flex', flexWrap: 'wrap', background: 'var(--card)' }}>
-    <div style={{ flex: '1 1 480px', display: 'flex', flexDirection: 'column', padding: '28px 32px', minHeight: '100vh' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Logo /><span style={{ fontWeight: 600 }}>Oxide <span class="muted" style={{ fontWeight: 400 }}>Analytics</span></span><div class="spacer" /><ThemeToggle /></div>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '40px 0' }}>
-        <div style={{ width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 20 }}>{children}</div>
+  return <div class="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950">
+    <TopBar />
+    <main class="flex-1 px-4">
+      <div class="bg-white w-full max-w-lg mx-auto dark:bg-gray-900 text-gray-900 dark:text-gray-100 shadow-md rounded-md mt-12">
+        <div class="p-8 flex flex-col gap-5">{children}</div>
       </div>
-      <div class="muted" style={{ fontSize: 12.5 }}>Self-hosted analytics · no cookies on your visitors, no personal data stored</div>
-    </div>
-    <aside aria-label="About this product" class="auth-aside" style={{ flex: '1 1 480px', background: '#0E0E12', color: '#EDEDF1', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: 56, minHeight: 480 }}>
-      <div style={{ maxWidth: 460, display: 'flex', flexDirection: 'column', gap: 28 }}>
-        <div style={{ background: '#17171C', border: '1px solid #2A2A32', borderRadius: 16, padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <span style={{ fontSize: 12.5, color: '#8F8F99' }}>Unique visitors</span>
-          <svg viewBox="0 0 400 90" preserveAspectRatio="none" aria-hidden="true" style={{ width: '100%', height: 90 }}><path d="M0 70 L30 62 L60 66 L90 52 L120 56 L150 40 L180 46 L210 34 L240 38 L270 26 L300 30 L330 18 L360 22 L400 10 L400 90 L0 90 Z" fill="rgba(129,140,248,.14)" /><path d="M0 70 L30 62 L60 66 L90 52 L120 56 L150 40 L180 46 L210 34 L240 38 L270 26 L300 30 L330 18 L360 22 L400 10" fill="none" stroke="#818CF8" stroke-width="2" vector-effect="non-scaling-stroke" /></svg>
-        </div>
-        <div class="display" style={{ fontSize: 26, lineHeight: 1.2, fontWeight: 600 }}>Simple, private analytics on hardware you already have.</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, color: '#BDBDC6' }}>
-          {['Runs in under 50 MB of memory', 'One Postgres database, nothing else', 'Import from Google Analytics or CSV'].map((t) => <div key={t} style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span style={{ color: '#818CF8', display: 'flex' }}><Icon name="check" size={18} stroke={2} /></span>{t}</div>)}
-        </div>
-      </div>
-    </aside>
+    </main>
+    <Footer />
   </div>;
 }
-const H = ({ t, sub }: { t: string; sub: ComponentChildren }) => <div><h1 class="display" style={{ fontSize: 30, fontWeight: 600, marginBottom: 6 }}>{t}</h1><p class="muted" style={{ margin: 0 }}>{sub}</p></div>;
+const H = ({ t, sub }: { t: string; sub: ComponentChildren }) => <div>
+  <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100 leading-7 m-0">{t}</h2>
+  {sub && <div class="text-sm mt-2 leading-6 text-gray-500 dark:text-gray-400">{sub}</div>}
+</div>;
 const Err = ({ e }: { e: string | null }) => e ? <div class="notice notice-error" role="alert" style={{ padding: '10px 14px' }}>{e}</div> : null;
 const inputVal = (e: Event) => (e.target as HTMLInputElement).value;
 
@@ -57,7 +49,7 @@ export function Login({ onAuthed }: { onAuthed: (m?: Me) => void }) {
     <p class="muted" style={{ margin: 0, textAlign: 'center' }}>{step === 'totp' ? 'Lost your device? ' : 'Have your device? '}<button type="button" class="link-btn" onClick={() => { setStep(step === 'totp' ? 'recovery' : 'totp'); setCode(''); }}>{step === 'totp' ? 'Use a recovery code' : 'Use the app code'}</button></p>
   </form></Shell>;
   return <Shell title="Sign in"><form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-    <H t="Welcome back" sub="Sign in to see your sites." />
+    <H t="Enter your account credentials" sub="" />
     <Err e={err} />
     <Field label="Email"><input class="input" type="email" autoComplete="email" required autoFocus value={email} onInput={(e) => setEmail(inputVal(e))} style={{ height: 44 }} /></Field>
     <label class="field"><span style={{ display: 'flex', justifyContent: 'space-between' }}>Password<Link href="/password/request-reset" style={{ fontWeight: 500 }}>Forgot password?</Link></span>
