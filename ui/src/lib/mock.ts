@@ -19,12 +19,13 @@ const DATA: Record<string, [string, number][]> = {
   'visit:country': [['US', 14120], ['DE', 6310], ['GB', 4280], ['IN', 3920], ['FR', 2410], ['CA', 2180], ['NL', 1730], ['SE', 1120], ['JP', 820]],
   'visit:region': [['US-CA', 4120], ['GB-ENG', 3760], ['DE-BY', 1870], ['US-NY', 1980], ['IN-KA', 1540]],
   'visit:city': [['2643743', 2840], ['2950159', 2210], ['5391959', 1920], ['5128581', 1760], ['1277333', 1430]],
-  'visit:browser': [['Chrome', 24810], ['Safari', 11230], ['Firefox', 5470], ['Edge', 3120], ['Arc', 1980]],
-  'visit:os': [['macOS', 17420], ['Windows', 13310], ['iOS', 8240], ['Android', 5630], ['Linux', 3210]],
+  'visit:browser': [['Chrome', 24810], ['Safari', 11230], ['Firefox', 5470], ['Microsoft Edge', 3120], ['Arc', 1980]],
+  'visit:os': [['Mac', 17420], ['Windows', 13310], ['iOS', 8240], ['Android', 5630], ['GNU/Linux', 3210]],
   'visit:device': [['Desktop', 30120], ['Mobile', 13480], ['Laptop', 3240], ['Tablet', 1370]],
   'event:goal': [['Visit /pricing', 9870], ['Outbound Link: Click', 2140], ['Signup', 1284], ['Purchase', 402]],
   'event:props:plan': [['Pro', 612], ['Starter', 424], ['Business', 248]],
 };
+const CITY_CC: Record<string, string> = { '2643743': 'GB', '2950159': 'DE', '5391959': 'US', '5128581': 'US', '1277333': 'IN' };
 const NAMES: Record<string, string> = { 'US-CA': 'California', 'GB-ENG': 'England', 'DE-BY': 'Bavaria', 'US-NY': 'New York', 'IN-KA': 'Karnataka', '2643743': 'London', '2950159': 'Berlin', '5391959': 'San Francisco', '5128581': 'New York', '1277333': 'Bengaluru' };
 const BASE = { visitors: 48210, visits: 63904, pageviews: 182113, views_per_visit: 2.85, bounce_rate: 41, visit_duration: 168, events: 190000 };
 const CHANGE: Record<string, number> = { visitors: 12.4, visits: 9.8, pageviews: 15.1, views_per_visit: 4.7, bounce_rate: -3, visit_duration: 6 };
@@ -152,7 +153,7 @@ async function handle(path: string, init: RequestInit = {}): Promise<Response> {
     const key = prop.startsWith('event:props:') ? prop.slice(12) : prop.split(':').pop()!;
     if (Number(p.get('page') || 1) > 1) return json({ results: [] });
     return json({ results: rows.slice(0, Number(p.get('limit') || 9)).map(([name, v], i) => {
-      const r: Record<string, unknown> = { [key]: name }; if (NAMES[name]) r[key + '_name'] = NAMES[name];
+      const r: Record<string, unknown> = { [key]: name }; if (NAMES[name]) r[key + '_name'] = NAMES[name]; if (key === 'city' && CITY_CC[name]) r.country_code = CITY_CC[name];
       const L = name.length;
       for (const m2 of metrics) r[m2] = ({ visitors: Math.round(v * f), visits: Math.round(v * f * 1.3), pageviews: Math.round(v * f * 1.6), events: Math.round(v * f * 1.2), bounce_rate: 28 + ((L * 7 + i * 13) % 38), visit_duration: 55 + ((L * 31 + i * 17) % 260), time_on_page: 25 + ((L * 13 + i * 7) % 190), scroll_depth: 32 + ((L * 11 + i * 5) % 58), conversion_rate: (v / 48210) * 100 } as Record<string, number>)[m2];
       return r;

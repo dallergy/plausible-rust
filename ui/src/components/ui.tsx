@@ -11,7 +11,7 @@ const P: Record<string, string> = {
   calendar: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4', layers: 'M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', download: 'M12 4v12M7 11l5 5 5-5M4 20h16', chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2', mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
   check: 'M5 12l5 5 9-10', gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', external: 'M14 4h6v6M20 4l-9 9M19 14v6H4V5h6', expand: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01', external: 'M14 4h6v6M20 4l-9 9M19 14v6H4V5h6', expand: 'M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6',
 };
 export function Icon({ name, size = 16, stroke = 1.8 }: { name: keyof typeof P | string; size?: number; stroke?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={stroke} stroke-linecap="round" stroke-linejoin="round"><path d={P[name]} /></svg>;
@@ -40,15 +40,79 @@ export function Logo({ size = 28 }: { size?: number }) {
   </svg>;
 }
 
-export function TopBar({ children, initials }: { children?: ComponentChildren; initials?: string }) {
+let currentUser: { name: string; email: string } | null = null;
+/** Set once /api/auth/me loads, for the header's account menu. */
+export function setUser(u: { name: string; email: string } | null) { currentUser = u; }
+
+/** CE's layout header (_header.html.heex): logo on the left, the account menu on the right. */
+export function TopBar({ initials }: { children?: ComponentChildren; initials?: string }) {
   const [, setBroken] = useState(false);
-  return <header class="topbar"><div class="topbar-in">
-    <Link href="/sites" aria-label="All sites" style={{ textDecoration: 'none' }}><Logo /></Link>
-    {children}
-    <div class="spacer" />
-    <span class="hide-sm"><ThemeToggle /></span>
-    {initials && <Link href="/settings" class="btn btn-icon" aria-label="Account settings" style={{ borderRadius: '50%', width: 34, height: 34, fontSize: 12, fontWeight: 600, color: 'var(--ink2)', background: 'var(--chip)', overflow: 'hidden', padding: 0 }}>{avatarUrl && !avatarFailed ? <img src={avatarUrl} alt="" width={34} height={34} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} onError={() => { avatarFailed = true; setBroken(true); }} /> : initials}</Link>}
-  </div></header>;
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const f = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest('[data-user-menu]')) setOpen(false); };
+    document.addEventListener('mousedown', f); return () => document.removeEventListener('mousedown', f);
+  }, [open]);
+  const item = 'block px-3.5 py-1.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-gray-100 rounded-md';
+  return <nav class="relative z-20 py-8">
+    <div class="container print:max-w-full">
+      <nav class="relative flex items-center justify-between sm:h-10 md:justify-center">
+        <div class="flex items-center flex-1 md:absolute md:inset-y-0 md:left-0">
+          <Link href="/sites" aria-label="Oxide Analytics, all sites" class="flex items-center gap-2 no-underline hover:no-underline"><Logo size={28} /><span class="text-lg font-bold tracking-tight text-gray-900 dark:text-gray-100">Oxide</span></Link>
+        </div>
+        {initials && <div class="absolute inset-y-0 right-0 flex items-center justify-end">
+          <div class="relative" data-user-menu>
+            <button class="flex items-center gap-2 pl-3 pr-1.5 py-2 rounded-md transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <span class="hidden md:block text-sm font-medium truncate dark:text-gray-100">{currentUser?.name}</span>
+              {avatarUrl && !avatarFailed ? <img src={avatarUrl} alt="" class="-my-0.5 w-7 rounded-full" onError={() => { avatarFailed = true; setBroken(true); }} />
+                : <span class="-my-0.5 w-7 h-7 rounded-full bg-gray-200 dark:bg-gray-700 text-xs font-semibold flex items-center justify-center text-gray-700 dark:text-gray-200">{initials}</span>}
+            </button>
+            {open && <div class="absolute right-0 mt-2 w-60 origin-top-right flex flex-col gap-0.5 p-1.5 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black/5 z-50" role="menu">
+              <div class="px-3.5 py-1.5"><div class="text-xs text-gray-500 dark:text-gray-400">Signed in as</div><p class="truncate font-medium text-gray-900 dark:text-gray-100 text-sm m-0">{currentUser?.email}</p></div>
+              <div class="my-1 border-gray-200 dark:border-gray-700 border-b" />
+              <Link class={item} href="/settings" onClick={() => setOpen(false)}>Account settings</Link>
+              <Link class={item} href="/sites" onClick={() => setOpen(false)}>Sites</Link>
+              <button class={item + ' text-left'} onClick={() => { const next = isDark() ? 'light' : 'dark'; setTheme(next); auth.updateMe({ theme: next }).catch(() => {}); setOpen(false); }}>{isDark() ? 'Light mode' : 'Dark mode'}</button>
+              <a class={item} href="https://github.com/dallergy/plausible-rust" target="_blank" rel="noreferrer">Help center</a>
+              <div class="my-1 border-gray-200 dark:border-gray-700 border-b" />
+              <button class={item + ' text-left'} onClick={() => auth.logout().finally(() => location.assign('/login'))}>Log out</button>
+            </div>}
+          </div>
+        </div>}
+      </nav>
+    </div>
+  </nav>;
+}
+
+/** CE's layout footer (_footer.html.heex), slimmed to what applies to a self-hosted install. */
+export function Footer() {
+  return <div class="mt-24 bg-gray-800 dark:bg-gray-900 print:hidden">
+    <div class="container px-4 py-12 sm:px-6 lg:py-16 lg:px-8">
+      <div class="xl:grid xl:grid-cols-3 xl:gap-8">
+        <div class="my-8 xl:my-0">
+          <h4 class="font-semibold tracking-wider text-gray-300 leading-5 flex items-center gap-2"><Logo size={24} /><span class="text-white text-base">Oxide Analytics</span></h4>
+          <p class="mt-4 text-base text-gray-400 leading-6">This dashboard is running on self-managed infrastructure. Oxide Analytics is a Rust and Postgres rewrite of Plausible Community Edition, licensed under the AGPL.</p>
+        </div>
+        <div class="grid grid-cols-2 gap-8 xl:col-span-2">
+          <div>
+            <h4 class="text-sm font-semibold tracking-wider text-gray-400 uppercase leading-5">Getting started</h4>
+            <ul class="mt-4 list-none p-0">
+              <li><Link href="/sites" class="text-base text-gray-300 leading-6 hover:text-white">Your sites</Link></li>
+              <li class="mt-4"><Link href="/sites/new" class="text-base text-gray-300 leading-6 hover:text-white">Add a website</Link></li>
+              <li class="mt-4"><Link href="/settings" class="text-base text-gray-300 leading-6 hover:text-white">Account settings</Link></li>
+            </ul>
+          </div>
+          <div>
+            <h4 class="text-sm font-semibold tracking-wider text-gray-400 uppercase leading-5">Project</h4>
+            <ul class="mt-4 list-none p-0">
+              <li><a href="https://github.com/dallergy/plausible-rust" class="text-base text-gray-300 leading-6 hover:text-white">Source code</a></li>
+              <li class="mt-4"><a href="https://github.com/dallergy/plausible-rust/issues" class="text-base text-gray-300 leading-6 hover:text-white">Report an issue</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>;
 }
 
 export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {

@@ -19,7 +19,7 @@ pub enum WriteOp {
     Event(Box<Event>),
     Session(Box<Session>),
     /// A region code or city geoname id with its English name (`location_names`).
-    Place(Box<(String, String)>),
+    Place(Box<(String, String, String)>),
 }
 
 #[derive(Default)]
@@ -76,9 +76,10 @@ pub fn spawn(pool: PgPool, cfg: WriterConfig) -> (WriterHandle, tokio::task::Joi
                     Some(WriteOp::Event(e)) => { events.push(*e); false }
                     Some(WriteOp::Session(s)) => { sessions.insert((s.site_id, s.session_id), *s); false }
                     Some(WriteOp::Place(p)) => {
-                        let (code, name) = *p;
-                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING")
-                            .bind(code).bind(name).execute(&pool).await {
+                        let (code, name, country) = *p;
+                        // CE's names (seeded by `locations::seed`) win; GeoIP fills gaps and countries.
+                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name, country) VALUES ($1, $2, $3) ON CONFLICT (code) DO UPDATE SET country = EXCLUDED.country WHERE location_names.country = '' AND EXCLUDED.country <> ''")
+                            .bind(code).bind(name).bind(country).execute(&pool).await {
                             tracing::warn!(error = %e, "location name not saved");
                         }
                         false

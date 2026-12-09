@@ -8,6 +8,7 @@ mod auth;
 mod config;
 mod crypto;
 mod csv_export;
+mod favicon;
 mod geo_names;
 mod geoip;
 mod gsc;

@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import './styles.css';
+import './tw.css';
 import './lib/theme';
 import { App } from './app';
 

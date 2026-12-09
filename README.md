@@ -101,11 +101,21 @@ module to its Rust counterpart and lists the intended differences.
 ```sh
 git clone https://github.com/dallergy/plausible-rust && cd plausible-rust
 cp .env.example .env        # set POSTGRES_PASSWORD, SECRET_KEY_BASE, BASE_URL
-docker compose up -d        # app + Postgres 17 on port 8000 (plus an optional Redis)
+docker compose up -d        # app + Postgres 17 on port 8000
 ```
 
 Open `BASE_URL`, register the first account, add a site and paste the snippet it shows.
-Deploying on bunny.net is covered in [docs/deploy-bunny.md](docs/deploy-bunny.md).
+
+The compose file pulls `ghcr.io/dallergy/plausible-rust:latest`, a multi-arch image
+(amd64 and arm64, so it runs on a Raspberry Pi or other ARM home server) rebuilt on every
+push to `master`. Data lives in the `db-data` volume. To update:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Put a reverse proxy (Caddy, nginx, Traefik) in front for HTTPS and set `BASE_URL` to the
+public URL.
 
 ### Moving from Plausible CE
 
@@ -130,8 +140,8 @@ mostly works as is: `BASE_URL`, `SECRET_KEY_BASE`, `TOTP_VAULT_KEY`, `DATABASE_U
 
 Additional settings: `PORT` (8000), `LISTEN_IP`, `DATABASE_POOL_SIZE` (8), `WORKER_THREADS`
 (2), `SESSION_CACHE_SIZE` (60000), `SITES` and `ADMIN_API_KEY` / `ADMIN_EMAIL` to create
-sites and a Stats API key on start, and `TRUST_CDN_COUNTRY_HEADER` behind bunny.net or
-Cloudflare. See [.env.example](.env.example).
+sites and a Stats API key on start, and `TRUST_CDN_COUNTRY_HEADER` behind a CDN such as
+Cloudflare or bunny.net. See [.env.example](.env.example).
 
 ## Development
 

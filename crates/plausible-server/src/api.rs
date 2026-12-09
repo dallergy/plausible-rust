@@ -60,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::segments::routes())
         .merge(crate::gsc::routes())
         .merge(crate::plugins_api::routes())
+        .merge(crate::favicon::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route("/{domain}/export", get(crate::csv_export::export))
         .route(
@@ -410,8 +411,33 @@ async fn timeseries(
     let Some(interval) = Interval::parse(raw) else {
         return err(StatusCode::BAD_REQUEST, format!("Error parsing `interval` parameter: invalid interval `{raw}`. Valid intervals are `minute`, `hour`, `date`, `week`, `month`"));
     };
+    // CE's `imports_warning`: imported data is stored per day, so hour/minute graphs leave it
+    // out (`:unsupported_interval`) while the top stats still count it. Only said when a
+    // completed import actually covers the period, so the dashboard can explain the gap.
+    let mut warning = None;
+    if q.include_imported && matches!(interval, Interval::Hour | Interval::Minute) {
+        let in_range: bool = pl_db::sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM site_imports WHERE site_id = $1 AND status = 'completed'
+                    AND start_date <= $3 AND end_date >= $2)",
+        )
+        .bind(q.site_id)
+        .bind(q.range.from)
+        .bind(q.range.to)
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "imports range check failed");
+            false
+        });
+        if in_range {
+            warning = Some("Imported stats are not included because the time dimension (i.e. the interval) is too short.");
+        }
+    }
     match sql::timeseries(&st.pool, &q, &m, interval).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Ok(results) => match warning {
+            Some(w) => Json(json!({ "results": results, "warning": w })).into_response(),
+            None => Json(json!({ "results": results })).into_response(),
+        },
         Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }

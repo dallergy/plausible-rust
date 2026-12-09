@@ -17,25 +17,26 @@ export function WorldMap({ values, onPick, label = 'visitors' }: { values: Map<s
   const [world, setWorld] = useState<World | null>(null);
   const [hover, setHover] = useState<{ code: string; x: number; y: number } | null>(null);
   useEffect(() => { loadWorld().then(setWorld).catch(() => {}); }, []);
-  if (!world) return <div class="skeleton" style={{ aspectRatio: '475 / 335', width: '100%' }} />;
+  if (!world) return <div style={{ aspectRatio: '475 / 335', width: '100%' }} />;
   const max = Math.max(1, ...values.values());
   const dark = isDark();
-  const [lo, hi] = dark ? ['#2a276d', '#818cf8'] : ['#e0e7ff', '#4f46e5'];
-  const empty = dark ? '#26262c' : '#ececf0';
+  // CE's map colours (stats/locations/map.tsx): a linear scale per theme, grey land, pale borders.
+  const [lo, hi] = dark ? ['#2e3954', '#6366f1'] : ['#f5f3ff', '#a78bfa'];
+  const empty = dark ? '#323236' : '#fafafa', border = dark ? '#18181b' : '#dae1e7', hl = '#a78bfa';
   const hv = hover ? values.get(hover.code) ?? 0 : 0;
   return <div style={{ position: 'relative' }} onMouseLeave={() => setHover(null)}>
     <svg viewBox={`0 0 ${world.w} ${world.h}`} role="img" aria-label={`World map of ${label} by country`} style={{ width: '100%', height: 'auto', display: 'block' }}>
       {world.c.map(([code, d], i) => {
         const v = values.get(code) ?? 0;
-        return <path key={i} d={d} fill={v ? mix(lo, hi, Math.sqrt(v / max)) : empty} stroke={hover?.code === code && code ? 'var(--ink)' : 'var(--card)'} stroke-width={hover?.code === code ? 1 : 0.5}
+        return <path key={i} d={d} fill={v ? mix(lo, hi, v / max) : empty} stroke={hover?.code === code && code ? hl : border} stroke-width={hover?.code === code ? 2 : 1}
           style={{ cursor: v ? 'pointer' : 'default', transition: 'fill .15s' }}
           onMouseMove={(e) => { const r = (e.currentTarget.ownerSVGElement!.parentNode as HTMLElement).getBoundingClientRect(); setHover({ code, x: e.clientX - r.left, y: e.clientY - r.top }); }}
           onClick={() => { if (v && code) onPick(code); }} />;
       })}
     </svg>
-    {hover && hover.code && <div class="pop" style={{ left: hover.x + 12, top: hover.y + 12, padding: '8px 10px', pointerEvents: 'none', whiteSpace: 'nowrap', fontSize: 13 }}>
-      <div style={{ fontWeight: 600 }}>{countryName(hover.code)}</div>
-      <div class="muted num"><strong style={{ color: 'var(--ink)', fontWeight: 600 }}>{fmtNum(hv)}</strong> {label}</div>
+    {hover && hover.code && <div class="absolute z-50 p-2 translate-x-2 translate-y-2 pointer-events-none rounded-md bg-white dark:bg-gray-800 shadow-md ring-1 ring-black/5 text-sm whitespace-nowrap" style={{ left: hover.x, top: hover.y }}>
+      <div class="font-semibold text-gray-800 dark:text-gray-100">{countryName(hover.code)}</div>
+      <div class="text-gray-600 dark:text-gray-300"><strong class="text-gray-900 dark:text-gray-100">{fmtNum(hv)}</strong> {hv === 1 ? 'Visitor' : 'Visitors'}</div>
     </div>}
   </div>;
 }

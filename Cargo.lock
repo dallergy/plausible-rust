@@ -1556,6 +1556,7 @@ name = "pl-db"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "pl-core",
  "serde_json",
  "sqlx",

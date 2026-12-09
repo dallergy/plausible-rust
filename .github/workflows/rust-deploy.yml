@@ -1,4 +1,4 @@
-name: plausible-rs image and Bunny deploy
+name: plausible-rs image
 
 on:
   push:
@@ -96,31 +96,3 @@ jobs:
             $(printf "$IMAGE@sha256:%s " *)
           docker buildx imagetools inspect "$IMAGE:latest"
 
-  deploy:
-    needs: image
-    runs-on: ubuntu-latest
-    env:
-      BUNNYNET_API_KEY: ${{ secrets.BUNNYNET_API_KEY }}
-      POSTGRES_PASSWORD: ${{ secrets.PLAUSIBLE_POSTGRES_PASSWORD }}
-      SECRET_KEY_BASE: ${{ secrets.PLAUSIBLE_SECRET_KEY_BASE }}
-      ADMIN_API_KEY: ${{ secrets.PLAUSIBLE_ADMIN_API_KEY }}
-      SITES: ${{ vars.PLAUSIBLE_SITES }}
-      BASE_URL: ${{ vars.PLAUSIBLE_BASE_URL }}
-      MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
-      MAXMIND_EDITION: ${{ vars.MAXMIND_EDITION }}
-      BUNNY_CREATE_APP: ${{ vars.BUNNY_CREATE_APP }}
-      IMAGE: ghcr.io/${{ github.repository }}
-      IMAGE_TAG: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Skip when Bunny secrets are not set
-        id: check
-        run: |
-          if [ -z "$BUNNYNET_API_KEY" ] || [ -z "$POSTGRES_PASSWORD" ] || [ -z "$SECRET_KEY_BASE" ]; then
-            echo "Set BUNNYNET_API_KEY, PLAUSIBLE_POSTGRES_PASSWORD and PLAUSIBLE_SECRET_KEY_BASE to deploy."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.check.outputs.ready == 'true'
-        run: deploy/bunny-deploy.sh

@@ -75,8 +75,11 @@ impl Ingestor {
             }
             if seen.insert(code.clone()) {
                 drop(seen);
-                self.writer
-                    .send(WriteOp::Place(Box::new((code, name.clone()))));
+                self.writer.send(WriteOp::Place(Box::new((
+                    code,
+                    name.clone(),
+                    loc.country_code.clone(),
+                ))));
             }
         }
     }
