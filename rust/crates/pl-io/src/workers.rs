@@ -435,6 +435,7 @@ pub async fn start_csv_import(
 ) -> Result<(i64, (Date, Date), bool), StartImportError> {
     let dir = import::local_dir(&cfg.data_dir, site_id);
     let mut uploads = Vec::new();
+    let mut skipped = Vec::new();
     for f in files {
         if f.filename.to_ascii_lowercase().ends_with(".zip") {
             let mut u =
@@ -444,13 +445,23 @@ pub async fn start_csv_import(
         } else if names::valid_filename(&f.filename) {
             uploads.push(f);
         } else {
+            // CE cancels uploads with other names and imports the rest
             let _ = std::fs::remove_file(&f.local_path);
             if !f.filename.starts_with("imported_custom_props_") {
-                return Err(StartImportError::InvalidFilename(f.filename));
+                skipped.push(f.filename);
             }
         }
     }
     let uploads = import::dedupe_uploads(uploads);
+    if uploads.is_empty() {
+        return Err(match skipped.into_iter().next() {
+            Some(name) => StartImportError::InvalidFilename(name),
+            None => StartImportError::NoFiles,
+        });
+    }
+    if !skipped.is_empty() {
+        tracing::info!(?skipped, "skipped files with names CE would not import");
+    }
     let original = names::date_range(uploads.iter().map(|u| u.filename.as_str()))
         .ok_or(StartImportError::NoFiles)?;
     let occupied = import::occupied_ranges(pool, site_id)
