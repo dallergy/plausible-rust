@@ -1,7 +1,7 @@
 //! User-agent parsing: a port of the parts of UAInspector (Plausible's fork, branch
 //! `sanitize-pre`) that `Plausible.Ingestion.Event.put_user_agent/2` reads, over the same
 //! database CE v3.2.2 vendors in `priv/ua_inspector` (Matomo device-detector 6.3.2).
-//! `scripts/gen_ua_db.py` compiles that YAML into `data/ua_db.json.gz`.
+//! `scripts/gen_ua_db.py` compiles that YAML into `data/ua_db.txt.gz`.
 //!
 //! CE parses without client hints, so the client-hint paths are left out, and so is the
 //! browser engine, which Plausible never stores.
