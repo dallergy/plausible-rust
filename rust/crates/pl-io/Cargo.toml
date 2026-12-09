@@ -24,5 +24,6 @@ tracing-subscriber.workspace = true
 futures-util = { version = "0.3", default-features = false }
 crc32fast = "1"
 flate2.workspace = true
+base64 = "0.22"
 
 [dev-dependencies]

@@ -25,6 +25,7 @@ const REPORTING_API: &str = "https://analyticsdata.googleapis.com";
 const ADMIN_API: &str = "https://analyticsadmin.googleapis.com";
 const TOKEN_URL: &str = "https://www.googleapis.com/oauth2/v4/token";
 const IMPORT_SCOPE: &str = "email https://www.googleapis.com/auth/analytics.readonly";
+const SEARCH_CONSOLE_SCOPE: &str = "email https://www.googleapis.com/auth/webmasters.readonly";
 const MISSING: [&str; 4] = ["(none)", "(not set)", "(not provided)", "(other)"];
 
 #[derive(Clone, Debug)]
@@ -55,11 +56,20 @@ impl OAuthClient {
     /// `import_authorize_url/1`. `state` must be a signed, expiring token naming the site
     /// and the "import" context (CE: Phoenix.Token, max age 1 h); the server signs it.
     pub fn authorize_url(&self, state: &str) -> String {
+        self.authorize_url_for(state, IMPORT_SCOPE)
+    }
+
+    /// `search_console_authorize_url/1`: the same flow with the Search Console scope.
+    pub fn search_console_authorize_url(&self, state: &str) -> String {
+        self.authorize_url_for(state, SEARCH_CONSOLE_SCOPE)
+    }
+
+    fn authorize_url_for(&self, state: &str, scope: &str) -> String {
         format!(
             "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&prompt=consent&response_type=code&access_type=offline&scope={}&state={}",
             self.client_id,
             self.redirect_uri,
-            form_encode(IMPORT_SCOPE),
+            form_encode(scope),
             state
         )
     }
@@ -83,7 +93,7 @@ impl OAuthClient {
         Tokens::from_response(&body, None)
     }
 
-    async fn refresh(&self, refresh_token: &str) -> anyhow::Result<Tokens> {
+    pub async fn refresh(&self, refresh_token: &str) -> anyhow::Result<Tokens> {
         let body: Value = http()
             .post(TOKEN_URL)
             .form(&[
@@ -139,6 +149,9 @@ pub struct Tokens {
     pub refresh_token: String,
     /// naive UTC, like CE's `NaiveDateTime`
     pub expires_at: time::PrimitiveDateTime,
+    /// The `email` claim of the `id_token` (Search Console stores it on `google_auth`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 impl Tokens {
@@ -152,10 +165,22 @@ impl Tokens {
             .ok_or_else(|| anyhow::anyhow!("no refresh_token in Google response"))?;
         let expires_in = body["expires_in"].as_i64().unwrap_or(3600);
         let now = time::OffsetDateTime::now_utc() + time::Duration::seconds(expires_in);
+        let email = body["id_token"]
+            .as_str()
+            .and_then(|t| t.split('.').nth(1))
+            .and_then(|b| {
+                use base64::Engine;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(b.trim_end_matches('='))
+                    .ok()
+            })
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["email"].as_str().map(String::from));
         Ok(Self {
             access_token: access.into(),
             refresh_token: refresh.into(),
             expires_at: time::PrimitiveDateTime::new(now.date(), now.time()),
+            email,
         })
     }
 
@@ -777,6 +802,7 @@ pub async fn run_import(
                 .ok()
             })
             .unwrap_or(time::macros::datetime!(1970-01-01 00:00:00)),
+        email: None,
     };
     let token = oauth.fresh_access_token(&tokens).await?;
     let resume_dataset = a["resume_from_dataset"].as_str().map(str::to_string);

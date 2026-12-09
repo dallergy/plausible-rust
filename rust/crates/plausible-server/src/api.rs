@@ -58,6 +58,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::share::routes())
         .merge(crate::io_routes::routes())
         .merge(crate::segments::routes())
+        .merge(crate::gsc::routes())
         .merge(crate::plugins_api::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route("/{domain}/export", get(crate::csv_export::export))
@@ -428,7 +429,7 @@ async fn realtime(
 }
 
 /// Site, query and search term for the suggestion endpoints.
-async fn suggestion_query(
+pub(crate) async fn suggestion_query(
     st: &AppState,
     headers: &HeaderMap,
     domain: String,

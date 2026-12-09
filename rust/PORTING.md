@@ -32,6 +32,7 @@ harness that replays the same requests against upstream and this server.
 | `Plausible.Auth.*`, `UserAuth`, `UserSession(s)`, `EmailVerification`, `TOTP` (+ Vault) | `plausible-server/src/accounts.rs`, `crypto.rs`, `web.rs` |
 | `Plausible.Teams.*` (memberships, invitations, site transfer, TeamRolePermissions) | `plausible-server/src/teams.rs`, `access.rs` |
 | Team force 2FA (`Teams.force_2fa`, `Auth.TOTP` enforcement), `AvatarController` (Gravatar proxy) | `teams.rs` force-2fa routes, `web.rs` CurrentUser 403, `accounts.rs` `/avatar/{hash}` |
+| `Plausible.Google.API` Search Console (`SearchConsole.Filters`, `google_search_terms`, integrations settings) | `plausible-server/src/gsc.rs`, OAuth callback in `io_routes.rs`, `pl-core/src/countries.rs` |
 | `Plausible.Site`, `Goals`, `Funnels`, `Shields`, shared links, reports, plugin tokens | `plausible-server/src/sites.rs`, `pl-core::Shields` |
 | `ScheduleEmailReports`, `SendEmailReport`, `TrafficChangeNotifier`, `CleanUserSessions`, `CleanInvitations` | `plausible-server/src/reports.rs` |
 | `PlausibleWeb.TrackerPlug`, `PlausibleWeb.Tracker.build_script` | `plausible-server/src/static_files.rs` |

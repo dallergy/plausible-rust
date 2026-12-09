@@ -25,7 +25,7 @@ const GA4_COOKIE_SECS: i64 = 600;
 /// CE caps each uploaded CSV at 1 GB; 11 files plus multipart overhead.
 const UPLOAD_LIMIT: usize = 11 * 1_000_000_000 + 1_000_000;
 
-fn io_cfg() -> &'static IoConfig {
+pub(crate) fn io_cfg() -> &'static IoConfig {
     static CFG: OnceLock<IoConfig> = OnceLock::new();
     CFG.get_or_init(IoConfig::from_env)
 }
@@ -227,6 +227,25 @@ async fn google_callback(
     let domain = claims["domain"].as_str().unwrap_or_default().to_string();
     if claims["user_id"].as_i64() != Some(u.user_id) {
         return Err(ApiError::forbidden());
+    }
+    if claims["context"] == "search-console" {
+        // CE: `google_search_console_callback/4`, back to the integrations settings.
+        let back = format!("/{domain}/settings/integrations");
+        if let Some(e) = p.error.as_deref() {
+            let why = match e {
+                "access_denied" => "denied",
+                "server_error" | "temporarily_unavailable" => "unavailable",
+                _ => "error",
+            };
+            return Ok(Redirect::to(&format!("{back}?gsc={why}")).into_response());
+        }
+        let a = access::require(&st, &u, &domain, Role::Editor).await?;
+        let code_ = p
+            .code
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "missing code"))?;
+        let tokens = oauth()?.exchange_code(&code_).await?;
+        crate::gsc::store_auth(&st, a.site.id, u.user_id, &tokens).await?;
+        return Ok(Redirect::to(&format!("{back}?gsc=connected")).into_response());
     }
     let back = format!("/{domain}/settings/imports-exports");
     if p.error.is_some() {

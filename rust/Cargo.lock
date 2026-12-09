@@ -1588,6 +1588,7 @@ name = "pl-io"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "crc32fast",
  "flate2",
  "futures-util",

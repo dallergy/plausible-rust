@@ -10,6 +10,7 @@ mod crypto;
 mod csv_export;
 mod geo_names;
 mod geoip;
+mod gsc;
 mod io_routes;
 mod plugins_api;
 mod query_v2;

@@ -1,5 +1,7 @@
 //! Domain types shared by every crate. No I/O lives here.
 
+pub mod countries;
+
 use serde::Serialize;
 use time::PrimitiveDateTime;
 
