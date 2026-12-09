@@ -99,10 +99,11 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
         <div class="spacer" />
         {range !== 'realtime' && range !== 'all' && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }}>
           <input type="checkbox" checked={compare} onChange={() => setParam({ compare: compare ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Compare</label>}
-        {site.data?.has_imported_data && <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
+        {site.data?.has_imported_data && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
           <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
         <DateMenu range={range} title={rangeTitle || ''} compare={compare} canCompare={range !== 'realtime' && range !== 'all'}
-          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)} onCompare={() => setParam({ compare: compare ? 'off' : null })} />
+          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)} onCompare={() => setParam({ compare: compare ? 'off' : null })}
+          imported={site.data?.has_imported_data ? withImported : undefined} onImported={() => setParam({ imported: withImported ? 'off' : null })} />
         <div class="seg hide-sm" role="group" aria-label="Date range">
           {RANGES.map((r) => <button key={r.key} aria-pressed={range === r.key} onClick={() => setParam({ period: r.key, date: null, interval: null })}>{r.label}</button>)}
           <button aria-pressed={range === 'custom'} aria-label="Custom range" onClick={() => setCustomOpen(true)}><Icon name="calendar" size={15} /></button>
@@ -334,7 +335,7 @@ function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone
 }
 
 /** Phones get one "Today ▾" menu instead of the segmented range control, like Plausible's date picker. */
-function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onCompare }: { range: RangeKey; title: string; compare: boolean; canCompare: boolean; onRange: (k: RangeKey) => void; onCustom: () => void; onCompare: () => void }) {
+function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onCompare, imported, onImported }: { range: RangeKey; title: string; compare: boolean; canCompare: boolean; onRange: (k: RangeKey) => void; onCustom: () => void; onCompare: () => void; imported?: boolean; onImported: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   const pick = (fn: () => void) => () => { setOpen(false); fn(); };
@@ -347,6 +348,7 @@ function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onComp
       <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: 500 }}>Custom range…</span></button>
       {canCompare && <><div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
         <button role="menuitemcheckbox" aria-checked={compare} class="menu-item" onClick={pick(onCompare)}><span style={{ fontWeight: 500 }}>Compare to previous period</span>{compare && <Icon name="check" size={14} />}</button></>}
+      {imported !== undefined && <button role="menuitemcheckbox" aria-checked={imported} class="menu-item" onClick={pick(onImported)}><span style={{ fontWeight: 500 }}>Include imported data</span>{imported && <Icon name="check" size={14} />}</button>}
     </div>}
   </div>;
 }
