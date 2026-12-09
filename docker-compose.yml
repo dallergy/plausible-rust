@@ -1,0 +1,98 @@
+# Oxide Analytics (Rust rewrite of Plausible CE) + Postgres + optional Redis.
+#   cp .env.example .env   # then edit it
+#   docker compose up -d
+# Sites and the Stats API key come from SITES / ADMIN_API_KEY in .env, or by hand:
+#   docker compose exec plausible /plausible-rs create-site example.com Europe/Berlin
+#   docker compose exec plausible /plausible-rs create-api-key my-key
+
+name: plausible-rs
+
+services:
+  plausible:
+    image: ${PLAUSIBLE_IMAGE:-ghcr.io/dallergy/plausible-rust:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://plausible:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/plausible
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?set SECRET_KEY_BASE in .env}
+      PORT: 8000
+      TRUST_CDN_COUNTRY_HEADER: ${TRUST_CDN_COUNTRY_HEADER:-false}
+      SITES: ${SITES:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      # Same names as Plausible CE (https://github.com/plausible/community-edition/wiki/configuration)
+      BASE_URL: ${BASE_URL:-}
+      MAXMIND_LICENSE_KEY: ${MAXMIND_LICENSE_KEY:-}
+      MAXMIND_EDITION: ${MAXMIND_EDITION:-GeoLite2-City}
+      IP_GEOLOCATION_DB: ${IP_GEOLOCATION_DB:-}
+      # Accounts, 2FA, email and Google integrations (same names as Plausible CE).
+      TOTP_VAULT_KEY: ${TOTP_VAULT_KEY:-}
+      DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-}
+      ENABLE_EMAIL_VERIFICATION: ${ENABLE_EMAIL_VERIFICATION:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MAILER_ADAPTER: ${MAILER_ADAPTER:-}
+      MAILER_EMAIL: ${MAILER_EMAIL:-}
+      MAILER_NAME: ${MAILER_NAME:-}
+      SMTP_HOST_ADDR: ${SMTP_HOST_ADDR:-}
+      SMTP_HOST_PORT: ${SMTP_HOST_PORT:-}
+      SMTP_USER_NAME: ${SMTP_USER_NAME:-}
+      SMTP_USER_PWD: ${SMTP_USER_PWD:-}
+      SMTP_HOST_SSL_ENABLED: ${SMTP_HOST_SSL_ENABLED:-}
+      RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+    volumes:
+      - plausible-data:/var/lib/plausible
+    ports:
+      - "${HTTP_PORT:-8000}:8000"
+    mem_limit: 64m
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: plausible
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: plausible
+    # Small-host tuning: keeps Postgres around 40-80 MB.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=20
+      - -c
+      - effective_cache_size=256MB
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plausible -d plausible"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+
+  # plausible-rs does not use Redis yet (upstream CE does not either). It is here for
+  # future caching/rate limiting; capped at 16 MB. Remove it if you want the smallest stack.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "16mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 32m
+
+volumes:
+  db-data:
+  plausible-data:

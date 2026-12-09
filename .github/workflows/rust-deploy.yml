@@ -3,7 +3,7 @@ name: plausible-rs image and Bunny deploy
 on:
   push:
     branches: [master]
-    paths: ["rust/**", "tracker/**", "priv/ref_inspector/**", "priv/custom_sources.json", "priv/ga4-source-categories.csv", ".github/workflows/rust-deploy.yml"]
+    paths-ignore: ["**.md", "docs/**", "assets/**", "fixtures/**"]
   workflow_dispatch:
 
 permissions:
@@ -17,15 +17,10 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
       - run: cargo test --locked
 
   image:
@@ -42,7 +37,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: rust/Dockerfile
+          file: Dockerfile
           platforms: linux/amd64
           push: true
           tags: |
@@ -81,4 +76,4 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.check.outputs.ready == 'true'
-        run: rust/deploy/bunny-deploy.sh
+        run: deploy/bunny-deploy.sh

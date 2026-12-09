@@ -1,143 +1,175 @@
-# Plausible Analytics
-
 <p align="center">
-  <a href="https://plausible.io/">
-    <img src="https://raw.githubusercontent.com/plausible/docs/master/static/img/plausible-analytics-icon-top.png" width="140px" alt="Plausible Analytics" />
-  </a>
-</p>
-<p align="center">
-    <a href="https://plausible.io/plausible.io">Live Demo</a> |
-    <a href="https://plausible.io/open-source-website-analytics">Open Source</a> |
-    <a href="https://plausible.io/docs">Docs</a> |
-    <a href="https://github.com/plausible/analytics/blob/master/CONTRIBUTING.md">Contributing</a>
-    <br /><br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <img src="assets/brand/logo.svg" alt="Oxide Analytics" height="48">
+  </picture>
 </p>
 
-[Plausible Analytics](https://plausible.io/) is an open source, privacy-first web analytics tool. Lightweight, cookie-free [alternative to Google Analytics](https://plausible.io/blog/remove-google-analytics). Available in managed cloud or self-hosted community edition.
+<p align="center">
+  <b>Privacy-friendly web analytics in a single Rust binary, on Postgres alone.</b><br>
+  A Rust rewrite of <a href="https://github.com/plausible/analytics">Plausible Community Edition</a>: no ClickHouse, under 50 MB of RAM in normal use.
+</p>
 
-- 🔐 [Privacy-focused](https://plausible.io/privacy-focused-web-analytics)
-- 🛡️ [GDPR, CCPA, PECR compliant](https://plausible.io/data-policy)
-- 📊 [Simple, fast dashboard](https://plausible.io/simple-web-analytics)
-- 🪶 [Lightweight script](https://plausible.io/lightweight-web-analytics)
-- 🇪🇺 [Made and hosted in the EU](https://plausible.io/eu-hosted-web-analytics)
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="Oxide Analytics dashboard" width="900">
+</p>
 
-![Plausible Analytics](.github/plausible-analytics-dashboard.webp)
+---
 
-## Why Plausible?
+Oxide Analytics reimplements Plausible CE's server, Postgres schema, tracker protocol, APIs
+and import/export formats in Rust, and stores all analytics data in Postgres instead of
+ClickHouse. The existing Plausible tracker script works unchanged, a Plausible CE Postgres
+database is adopted in place, and CSV exports move between the two in both directions.
 
-Here's what makes Plausible a great Google Analytics alternative and why we're trusted by thousands of paying subscribers to deliver their website and business insights:
+> Oxide Analytics is an independent project. It is not affiliated with or endorsed by
+> Plausible Insights OÜ. "Plausible" is their trademark and is used here only to describe
+> where this code comes from and what it is compatible with.
 
-- **Clutter-free**  
-  Plausible provides [simple web analytics](https://plausible.io/simple-web-analytics) that cut through the noise. No layers of menus or need to create custom reports. All key insights are on a single page, with no training required.
+## Why
 
-- **Privacy-first and compliant**  
-  Measure traffic, not individuals. No personal data or IP addresses are stored, and no cookies or persistent identifiers are used. Fully compliant with GDPR, CCPA and PECR.  
-  [Read more about our data policy](https://plausible.io/data-policy)
+Plausible CE needs three services: the Elixir app, ClickHouse and Postgres. On a small host
+that comes to more than 700 MB of RAM before a single visitor arrives, and ClickHouse is one
+more database to back up, upgrade and monitor.
 
-- **Lightweight**  
-  Our script is [tiny](https://plausible.io/lightweight-web-analytics), helping your website load faster. You can also send events directly to our [events API](https://plausible.io/docs/events-api).
+Oxide Analytics is one static binary next to one Postgres database.
 
-- **Built for modern workflows**  
-  Works with modern frameworks and supports SPAs out of the box, including pushState and hash-based routing. See [details](https://plausible.io/docs/hash-based-routing).
+| | Plausible CE (Elixir + ClickHouse) | Oxide Analytics |
+| --- | --- | --- |
+| Services | App, ClickHouse, Postgres | App, Postgres |
+| App RAM at idle | over 700 MB (app + ClickHouse) | **about 20 MB** |
+| App RAM at 100 events/s | | **31 MB** |
+| Analytics storage | ClickHouse | Postgres (monthly partitions) |
+| Runtime image | Erlang VM release | 10 MB static binary on `scratch` |
 
-- **Define key goals and track conversions**  
-  Track goals, conversions, revenue attribution and funnels using custom events and dimensions. Turn on codeless tracking for outbound link clicks, form completions, file downloads and 404 error pages.
+### Memory, measured
 
-- **Easy reporting and sharing**  
-  Get weekly or monthly reports via email or Slack, including traffic spike/drop notifications. [Invite team members](https://plausible.io/docs/users-roles) with role-based access, share dashboards publicly or with anyone using a simple link. Make your analytics transparent by default.
+Measured on 2026-12-09 from the Docker image built from this repository, on Linux x86_64
+with Postgres 16, reading the server's resident memory (`VmRSS`/`VmHWM`). Postgres is a
+separate process and is not included.
 
-- **Search insights included**  
-  Integrate with Google Search Console to get accurate keyword data directly in your dashboard.
+| Scenario | Resident memory |
+| --- | --- |
+| Idle after start | 20 MB |
+| 100 pageviews/s for 60 s from about 3,000 visitors | 31 MB peak |
+| 40,000 pageviews from 40,000 different visitors in 10 s, then 800 Stats API queries | 75 MB peak |
+| The same burst with `SESSION_CACHE_SIZE=5000` | 52 MB peak |
 
-- **API and integrations**  
-  Send events directly via our API and export your stats using the stats API or CSV. Build custom workflows and integrations on top of your data.
+Most memory under load is the session cache: one entry per visitor active in the last 30
+minutes, as in CE. A site with tens of thousands of concurrent visitors can cap it with
+`SESSION_CACHE_SIZE` (default 60,000); visitors beyond the cap start a new session.
 
-- **Real-time insights**  
-  Monitor live traffic and understand what’s happening on your site as it happens.
+The reference stack (`docker-compose.yml`) gives the app a 64 MB limit and Postgres 256 MB.
 
-- **Smooth transition from Google Analytics**  
-  Familiar metrics, campaign tracking and Search Console integration. Import your historical Google Analytics stats and continue where you left off.
+## Screenshots
 
-Thousands of teams use Plausible to understand their traffic without sacrificing privacy or simplicity. Learn how to [get the most out of your Plausible experience](https://plausible.io/docs/your-plausible-experience).
+<table>
+  <tr>
+    <td><img src="docs/screenshots/dashboard-dark.png" alt="Dashboard in dark mode"></td>
+    <td><img src="docs/screenshots/sites.png" alt="Sites list"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings.png" alt="Imports and exports settings"></td>
+    <td><img src="docs/screenshots/login-dark.png" alt="Sign in"></td>
+  </tr>
+</table>
 
-We are dedicated to making web analytics more privacy-friendly. Our mission is to reduce corporate surveillance by providing an alternative web analytics tool which doesn’t come from the AdTech world. We are completely independent and solely funded by our subscribers.  
+<p align="center"><img src="docs/screenshots/mobile.png" alt="Dashboard on a phone" width="260"></p>
 
-Interested to learn more? [Read more on our website](https://plausible.io), learn more about the team and our goals on [our about page](https://plausible.io/about) or explore [the documentation](https://plausible.io/docs). 
+## Features
 
-## Why is Plausible Analytics Cloud not free like Google Analytics?
+Feature parity target: Plausible CE v3.2.2. [PORTING.md](PORTING.md) maps every upstream
+module to its Rust counterpart and lists the intended differences.
 
-Plausible is an independent, open source project funded entirely by our users. We charge a subscription to sustainably develop, maintain and improve the product over the long term.
+- **Tracking**: `POST /api/event` with CE's request and response format, sessions, daily salts
+  and the same SipHash visitor ids, referrer sources and acquisition channels from CE's own
+  data files, GeoIP (MaxMind or DB-IP), shields, city overrides, tracker scripts served per site.
+- **Dashboard**: CE's reports, filters and segments, goals, funnels, custom properties,
+  comparisons (previous period, year over year, custom), realtime, shared links,
+  Google Search Console terms, CSV export. Light and dark themes, phone layout.
+- **APIs**: Stats API v1, Query API v2 (`POST /api/v2/query`), Plugins API.
+- **Import and export**: CSV export in CE's exact format, CSV and zip import, Google
+  Analytics 4 import, imported data merged into stats like CE. Round-trip tested against
+  CE's own fixture data.
+- **Accounts and teams**: registration, email verification, 2FA (TOTP, CE-compatible vault),
+  password reset, teams and roles, invitations, site transfers, forced 2FA, API keys,
+  email reports and traffic spike alerts.
+- **Postgres only**: CE's Postgres schema unchanged, plus partitioned `events` and
+  `sessions` tables. No ClickHouse, and Redis is not required.
 
-Google Analytics is free to use because Google monetizes user data for advertising. That model comes with trade-offs: data collection, complexity and additional overhead for compliance and consent.
+## Quick start
 
-With Plausible, the business model is simple:
+```sh
+git clone https://github.com/dallergy/plausible-rust && cd plausible-rust
+cp .env.example .env        # set POSTGRES_PASSWORD, SECRET_KEY_BASE, BASE_URL
+docker compose up -d        # app + Postgres 17 on port 8000 (plus an optional Redis)
+```
 
-- No data collection beyond aggregated, anonymized stats  
-- No third-party data sharing  
-- No advertising or tracking ecosystem  
-- You fully own and control your data  
+Open `BASE_URL`, register the first account, add a site and paste the snippet it shows.
+Deploying on bunny.net is covered in [docs/deploy-bunny.md](docs/deploy-bunny.md).
 
-We believe paying for analytics should be straightforward. You pay for a product, not with your users’ data, but with a transparent subscription. [Learn more](https://plausible.io/paid-analytics-vs-free-ga).
+### Moving from Plausible CE
 
-## Getting started with Plausible
+1. Point `DATABASE_URL` at your CE Postgres database and reuse your CE `SECRET_KEY_BASE`
+   (and `TOTP_VAULT_KEY`). Users, sites, goals, API keys and settings are used as they are.
+2. Copy the analytics data out of ClickHouse once:
+   ```sh
+   CLICKHOUSE_DATABASE_URL=http://… DATABASE_URL=postgres://… \
+     cargo run --release --bin plausible-io -- migrate-clickhouse
+   ```
+3. Shut down ClickHouse and the Elixir app.
 
-The easiest way to get started with Plausible Analytics is with [our official managed service in the cloud](https://plausible.io/register).
+Or start fresh and import a CE CSV export from *Site settings → Imports & exports*.
 
-- Takes ~2 minutes to set up  
-- Global CDN, high availability, backups and security included  
-- No maintenance required
+## Configuration
 
-In order to be compliant with the GDPR and the Schrems II ruling, all visitor data for our managed service in the cloud is exclusively processed on servers and cloud infrastructure owned and operated by European providers. Your website data never leaves the EU.
+Oxide Analytics reads Plausible CE's environment variable names, so an existing CE `.env`
+mostly works as is: `BASE_URL`, `SECRET_KEY_BASE`, `TOTP_VAULT_KEY`, `DATABASE_URL`,
+`DISABLE_REGISTRATION`, `ENABLE_EMAIL_VERIFICATION`, `MAXMIND_LICENSE_KEY`,
+`MAXMIND_EDITION`, `IP_GEOLOCATION_DB`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`MAILER_*` and `SMTP_*`. `CLICKHOUSE_DATABASE_URL` is only read by the one-time migration.
 
-Our managed hosting can save a substantial amount of developer time and resources. For most sites this ends up being the best value option and the revenue goes to funding the maintenance and further development of Plausible. So you’ll be supporting open source software and getting a great service!
+Additional settings: `PORT` (8000), `LISTEN_IP`, `DATABASE_POOL_SIZE` (8), `WORKER_THREADS`
+(2), `SESSION_CACHE_SIZE` (60000), `SITES` and `ADMIN_API_KEY` / `ADMIN_EMAIL` to create
+sites and a Stats API key on start, and `TRUST_CDN_COUNTRY_HEADER` behind bunny.net or
+Cloudflare. See [.env.example](.env.example).
 
-### Can Plausible be self-hosted?
+## Development
 
-Plausible is [open source web analytics](https://plausible.io/open-source-website-analytics) and we have a free as in beer and self-hosted solution called [Plausible Community Edition (CE)](https://plausible.io/self-hosted-web-analytics). Here are the differences between Plausible Analytics managed hosting in the cloud and the Plausible CE:
+```sh
+cargo test                          # Rust tests
+PL_TEST_DATABASE_URL=postgres://… cargo test -p pl-io --test golden   # import/export round trip
+cd ui && npm ci && npm run dev:mock # UI against a fake API (password: password1234)
+docker build -t oxide-analytics .   # full image: UI, tracker, server
+```
 
-|  | Plausible Analytics Cloud  | Plausible Community Edition |
-| ------------- | ------------- | ------------- |
-| **Infrastructure management** | Easy and convenient. It takes 2 minutes to start counting your stats with a worldwide CDN, high availability, backups, security and maintenance all done for you by us. We manage everything so you don’t have to worry about anything and can focus on your stats. | You do it all yourself. You need to get a server and you need to manage your infrastructure. You are responsible for installation, maintenance, upgrades, server capacity, uptime, backup, security, stability, consistency, loading time and so on.|
-| **Release schedule** | Continuously developed and improved with new features and updates multiple times per week. | [It's a long term release](https://plausible.io/blog/building-open-source) published twice per year so latest features and improvements won't be immediately available.|
-| **Premium features** | All features available as listed in [our pricing plans](https://plausible.io/#pricing). | Premium features (marketing funnels, ecommerce revenue goals, SSO and sites API) are not available in order to help support [the project's long-term sustainability](https://plausible.io/blog/community-edition).|
-| **Bot filtering** | Advanced bot filtering for more accurate stats. Our algorithm detects and excludes non-human traffic patterns. We also exclude known bots by the User-Agent header and filter out traffic from data centers and referrer spam domains. We exclude ~32K data center IP ranges (i.e. a lot of bot IP addresses) by default. | Basic bot filtering that targets the most common non-human traffic based on the User-Agent header and referrer spam domains.|
-| **Server location** | All visitor data is exclusively processed on EU-owned cloud infrastructure. We keep your site data on a secure, encrypted and green energy powered server in Germany. This ensures that your site data is protected by the strict European Union data privacy laws and ensures compliance with GDPR. Your website data never leaves the EU. | You have full control and can host your instance on any server in any country that you wish. Host it on a server in your basement or host it with any cloud provider wherever you want, even those that are not GDPR compliant.|
-| **Data portability** | You see all your site stats and metrics on our modern-looking, simple to use and fast loading dashboard. You can only see the stats aggregated in the dashboard. You can download the stats using the [CSV export](https://plausible.io/docs/export-stats), [stats API](https://plausible.io/docs/stats-api) or the [Data Studio Connector](https://plausible.io/docs/looker-studio). | Do you want access to the raw data? Self-hosting gives you that option. You can take the data directly from the ClickHouse database. The Data Studio Connector is not available. |
-| **Premium support** | Real support delivered by real human beings who build and maintain Plausible. | Premium support is not included. CE is community supported only.|
-| **Costs** | There's a cost associated with providing an analytics service so we charge a subscription fee. We choose the subscription business model rather than the business model of surveillance capitalism. Your money funds further development of Plausible. | You need to pay for your server, CDN, backups and whatever other cost there is associated with running the infrastructure. You never have to pay any fees to us. Your money goes to 3rd party companies with no connection to us.|
+```
+crates/pl-core           domain types
+crates/pl-db             pool, migrations (CE schema + events/sessions), jobs, batched writer
+crates/pl-ingest         event parsing, sessions, sources, channels, GeoIP; data/ vendored from CE
+crates/pl-stats          query engine for the dashboard, Stats API v1 and Query API v2
+crates/pl-io             CSV import/export, GA4 import, ClickHouse → Postgres migration
+crates/pl-mail           email delivery and templates
+crates/plausible-server  the binary: HTTP routes, auth, teams, background jobs
+ui/                      web app (Preact, TypeScript, Vite)
+tracker/                 Plausible's tracker script (MIT), compiled into the image
+fixtures/                CE test fixtures used by the Rust tests
+```
 
-Interested in self-hosting Plausible CE on your server? Take a look at our [Plausible CE installation instructions](https://github.com/plausible/community-edition/).
+## Licence
 
-Plausible CE is a community supported project and there are no guarantees that you will get support from the creators of Plausible to troubleshoot your self-hosting issues. There is a [community supported forum](https://github.com/plausible/analytics/discussions/categories/self-hosted-support) where you can ask for help.
+**AGPL-3.0**, the same licence as Plausible CE. See [LICENSE.md](LICENSE.md).
 
-Our only source of funding is our premium, managed service for running Plausible in the cloud.
- 
-## Technology
+This project was asked to be MIT-licensed if the terms allow it. They do not: Oxide
+Analytics is a port of Plausible CE's AGPL-3.0 code. It follows CE's module structure,
+reuses its database schema, behaviour, email wording and data files, and vendors CE test
+fixtures. That makes it a derivative work, and the AGPL requires derivatives to stay under
+the AGPL. Only the copyright holders could relicense it. In practice this means anyone who
+runs a modified version as a network service must offer its source to users.
 
-Plausible is built with a modern, scalable stack:
+The tracker in `tracker/` keeps its own MIT licence from upstream. The Docker image includes
+the [DB-IP](https://db-ip.com) IP-to-Country Lite database under CC BY 4.0.
 
-- **Backend**: Elixir + Phoenix  
-- **Databases**: PostgreSQL (general data), ClickHouse (analytics)  
-- **Frontend**: React + [TailwindCSS](https://tailwindcss.com/)  
+## Acknowledgements
 
-Our architecture allows Plausible to handle large volumes of traffic efficiently while keeping the dashboard fast and responsive.
-
-## Contributors
-
-For anyone wishing to contribute to Plausible, we recommend taking a look at [our contributor guide](https://github.com/plausible/analytics/blob/master/CONTRIBUTING.md).
-
-<a href="https://github.com/plausible/analytics/graphs/contributors"><img src="https://opencollective.com/plausible/contributors.svg?width=800&button=false" /></a>
-
-## Feedback & Roadmap
-
-We welcome feedback from our community. We have a public roadmap driven by the features suggested by the community members. Take a look at our [feedback board](https://plausible.io/feedback). Please let us know if you have any requests and vote on open issues so we can better prioritize.
-
-To stay up to date with all the latest news and product updates, make sure to follow us on [X (formerly Twitter)](https://twitter.com/plausiblehq), [Bluesky](https://bsky.app/profile/plausible.io), [LinkedIn](https://www.linkedin.com/company/plausible-analytics/) and [Mastodon](https://fosstodon.org/@plausible).
-
-## License & Trademarks
-
-Plausible CE is open source under the GNU Affero General Public License Version 3 (AGPLv3) or any later version. You can [find it here](https://github.com/plausible/analytics/blob/master/LICENSE.md).
-
-To avoid issues with AGPL virality, we've released the JavaScript tracker which gets included on your website under the MIT license. You can [find it here](https://github.com/plausible/analytics/blob/master/tracker/npm_package/LICENSE.md).
-
-Copyright (c) 2018-present Plausible Insights OÜ. Plausible Analytics name and logo are trademarks of Plausible Insights OÜ. Please see our [trademark guidelines](https://plausible.io/trademark) for info on acceptable usage.
+Built on the design and code of [Plausible Analytics](https://plausible.io) by Uku Täht,
+Marko Saric and contributors. If you want hosted analytics with support, use their service.
