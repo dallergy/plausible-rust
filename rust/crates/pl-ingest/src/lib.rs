@@ -2,6 +2,7 @@
 //! Port of upstream `Plausible.Ingestion.*` and `Plausible.Session.CacheStore`.
 
 pub mod channel;
+pub mod city_overrides;
 pub mod geo;
 pub mod pipeline;
 pub mod request;

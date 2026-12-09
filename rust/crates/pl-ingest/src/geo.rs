@@ -91,6 +91,8 @@ impl Geo {
             .and_then(|c| c.iso_code)
             .filter(|c| !IGNORED_COUNTRIES.contains(c))?
             .to_string();
+        let raw_city = rec.city.as_ref().and_then(|c| c.geoname_id).unwrap_or(0) as i32;
+        let city_id = crate::city_overrides::get(raw_city);
         let sub = |i: usize| {
             rec.subdivisions
                 .get(i)
@@ -107,9 +109,13 @@ impl Geo {
                 .first()
                 .map(|s| en(&s.names))
                 .unwrap_or_default(),
-            // NOT YET PORTED: Plausible.Ingestion.CityOverrides.
-            city_geoname_id: rec.city.as_ref().and_then(|c| c.geoname_id).unwrap_or(0) as i32,
-            city_name: rec.city.as_ref().map(|c| en(&c.names)).unwrap_or_default(),
+            city_geoname_id: city_id,
+            // A district folded into its city must not label the city with its own name.
+            city_name: if city_id == raw_city {
+                rec.city.as_ref().map(|c| en(&c.names)).unwrap_or_default()
+            } else {
+                String::new()
+            },
             country_code: country,
         })
     }

@@ -137,7 +137,10 @@ pub fn parse_request(raw: &[u8]) -> Result<Request, RequestErrors> {
 
     // props
     let props_val = get(&body, "m", "meta").or_else(|| get(&body, "p", "props"));
-    let props = parse_props(props_val);
+    let sync_path = event_name
+        .as_deref()
+        .is_some_and(|n| GOALS_WITH_PATH.contains(&n));
+    let props = parse_props(props_val, sync_path.then_some(pathname.as_str()));
     if props
         .iter()
         .any(|(k, v)| k.len() > MAX_PROP_KEY_LEN || v.len() > MAX_PROP_VALUE_LEN)
@@ -241,7 +244,10 @@ fn scalar_to_string(v: &Value) -> Option<String> {
 
 /// Port of `put_props/2` + `filter_bad_props/2`: object or JSON-encoded string,
 /// nested values and blank keys/values dropped, at most 30 kept.
-fn parse_props(v: Option<&Value>) -> BTreeMap<String, String> {
+/// `SystemGoals.goals_with_path/0`: their `path` prop mirrors the pathname unless sent.
+const GOALS_WITH_PATH: [&str; 3] = ["404", "WP Form Completions", "Form: Submission"];
+
+fn parse_props(v: Option<&Value>, sync_path: Option<&str>) -> BTreeMap<String, String> {
     let decoded;
     let obj = match v {
         Some(Value::Object(m)) => m,
@@ -252,7 +258,11 @@ fn parse_props(v: Option<&Value>) -> BTreeMap<String, String> {
             }
             _ => return BTreeMap::new(),
         },
-        _ => return BTreeMap::new(),
+        _ => {
+            return sync_path
+                .map(|p| BTreeMap::from([("path".to_string(), p.to_string())]))
+                .unwrap_or_default()
+        }
     };
     // Upstream reduces into a prepended list (reversing order) and then takes 30.
     let kept: Vec<(String, String)> = obj
@@ -265,7 +275,14 @@ fn parse_props(v: Option<&Value>) -> BTreeMap<String, String> {
             Some((k.clone(), v))
         })
         .collect();
-    kept.into_iter().rev().take(MAX_PROPS).collect()
+    // `maybe_set_props_path_to_pathname/2`: put at the head so the 30-prop cut keeps it.
+    let path = sync_path
+        .filter(|_| !kept.iter().any(|(k, _)| k == "path"))
+        .map(|p| ("path".to_string(), p.to_string()));
+    path.into_iter()
+        .chain(kept.into_iter().rev())
+        .take(MAX_PROPS)
+        .collect()
 }
 
 fn parse_int(v: Option<&Value>) -> Option<i64> {
@@ -351,5 +368,16 @@ mod tests {
         let r = ok(r#"{"n":"engagement","u":"https://e.com/","d":"e.com","sd":150,"e":"1200"}"#);
         assert_eq!(r.scroll_depth, 100);
         assert_eq!(r.engagement_time, 1200);
+    }
+
+    #[test]
+    fn system_goal_path_prop_sync() {
+        let p = |b: &str| parse_request(b.as_bytes()).unwrap().props;
+        let r = p(r#"{"n":"404","u":"https://a.com/missing","d":"a.com"}"#);
+        assert_eq!(r["path"], "/missing");
+        let r = p(r#"{"n":"404","u":"https://a.com/missing","d":"a.com","p":{"path":"/x"}}"#);
+        assert_eq!(r["path"], "/x");
+        let r = p(r#"{"n":"Signup","u":"https://a.com/missing","d":"a.com"}"#);
+        assert!(!r.contains_key("path"));
     }
 }

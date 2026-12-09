@@ -93,7 +93,11 @@ async fn event(
                 .find_map(|h| headers.get(*h).and_then(|v| v.to_str().ok()))
         })
         .flatten();
-    let outcome = st.ingestor.ingest(&req, ua, &ip, country);
+    // Set by a CDN or proxy in front of the server, as CE reads it.
+    let ip_type = headers
+        .get("x-plausible-ip-type")
+        .and_then(|v| v.to_str().ok());
+    let outcome = st.ingestor.ingest(&req, ua, &ip, country, ip_type);
     let mut resp = (StatusCode::ACCEPTED, "ok").into_response();
     if !outcome.dropped.is_empty() {
         resp.headers_mut()

@@ -1,6 +1,6 @@
 //! Port of `Plausible.Ingestion.Event.build_and_buffer/1` (CE pipeline).
-//! Not yet ported: shields, datacenter/threat IP lists, verification agent, GeoIP,
-//! acquisition channel, `path` prop sync for system events.
+//! IP classification comes from the `x-plausible-ip-type` header, as CE reads it.
+//! The verification agent drop is EE only upstream.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -25,6 +25,9 @@ pub enum DropReason {
     SitePageBlocklist,
     SiteIpBlocklist,
     SiteCountryBlocklist,
+    /// `x-plausible-ip-type: dc_ip` / `threat_ip` (CE's `drop_datacenter_ip`, `drop_threat_ip`).
+    DcIp,
+    ThreatIp,
 }
 
 #[derive(Debug, Default)]
@@ -86,8 +89,9 @@ impl Ingestor {
         user_agent: &str,
         remote_ip: &str,
         country: Option<&str>,
+        ip_type: Option<&str>,
     ) -> Outcome {
-        self.ingest_at(req, user_agent, remote_ip, country, now_utc())
+        self.ingest_at(req, user_agent, remote_ip, country, ip_type, now_utc())
     }
 
     pub fn ingest_at(
@@ -96,19 +100,27 @@ impl Ingestor {
         user_agent: &str,
         remote_ip: &str,
         country: Option<&str>,
+        ip_type: Option<&str>,
         now: PrimitiveDateTime,
     ) -> Outcome {
         // GeoIP database first (as upstream); the CDN country header only fills gaps.
-        let loc = self
-            .geo
-            .lookup(remote_ip)
-            .unwrap_or_else(|| crate::geo::Location {
-                country_code: country
-                    .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
-                    .map(|c| c.to_ascii_uppercase())
-                    .unwrap_or_default(),
+        // An anonymous VPN address is recorded as country "A1" without a lookup (CE).
+        let vpn = ip_type == Some("anonymous_vpn_ip");
+        let loc = if vpn {
+            Some(crate::geo::Location {
+                country_code: "A1".into(),
                 ..Default::default()
-            });
+            })
+        } else {
+            self.geo.lookup(remote_ip)
+        };
+        let loc = loc.unwrap_or_else(|| crate::geo::Location {
+            country_code: country
+                .filter(|c| c.len() == 2 && c.bytes().all(|b| b.is_ascii_alphabetic()))
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or_default(),
+            ..Default::default()
+        });
         self.note_places(&loc);
         let mut out = Outcome::default();
         // UA, source and UTM are per request, not per domain.
@@ -149,6 +161,17 @@ impl Ingestor {
                     continue;
                 }
             };
+            match ip_type {
+                Some("dc_ip") => {
+                    out.dropped.push(DropReason::DcIp);
+                    continue;
+                }
+                Some("threat_ip") => {
+                    out.dropped.push(DropReason::ThreatIp);
+                    continue;
+                }
+                _ => {}
+            }
             if ua.is_bot {
                 out.dropped.push(DropReason::Bot);
                 continue;

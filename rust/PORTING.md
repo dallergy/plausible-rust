@@ -72,13 +72,13 @@ harness that replays the same requests against upstream and this server.
 
 ## Not yet ported (scaffold)
 
-- Datacenter and threat IP lists, verification agent
-- City overrides (`Plausible.Ingestion.CityOverrides`), `A1` for anonymous VPN IPs,
-  `path` prop sync for system events
+- Verification agent (EE only)
+- (done) City overrides, `A1` for anonymous VPN IPs, dc_ip/threat_ip drops via `x-plausible-ip-type`,
+  `path` prop sync for system events: ported 2026-12-09
 - Stats: revenue metrics (EE only)
 - Dashboard internal API, Sites API (EE only upstream)
 - Query API v2 gaps: `include.compare` (internal-only in CE v3.2.2, not in the public schema), revenue metrics; segment filters resolve site segments only (not personal ones); `query.filters` echoes the input as given
-- Google Search Console, SSO (EE only)
+- SSO (EE only)
 
 ## Verification
 
