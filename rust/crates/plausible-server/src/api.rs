@@ -248,6 +248,8 @@ pub(crate) async fn build_query(
         site_id: site.id,
         timezone: site.timezone.clone(),
         range,
+        include_imported: realtime_minutes.is_none()
+            && p.get("with_imported").is_some_and(|x| x == "true"),
         realtime_minutes,
         filters,
         goals,

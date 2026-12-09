@@ -474,36 +474,25 @@ fn metric_split(q: &Query, dims: &[Dim], base: &[Metric]) -> Result<Split, Query
     Ok(split)
 }
 
-fn event_metric_sql(m: Metric) -> &'static str {
+/// Summable components of a metric. Ratio metrics are computed from these in the final
+/// SELECT, so native and imported rows can be added together first
+/// (`Imported.SQL.Expression.joined_metric/2`).
+fn comps(m: Metric) -> &'static [&'static str] {
     match m {
-        Metric::Visitors => "count(DISTINCT user_id)::bigint",
-        Metric::Visits => "count(DISTINCT session_id)::bigint",
-        Metric::Pageviews => "(count(*) FILTER (WHERE name = 'pageview'))::bigint",
-        Metric::Events => "(count(*) FILTER (WHERE name <> 'engagement'))::bigint",
-        Metric::TimeOnPage => {
-            "(CASE WHEN count(DISTINCT session_id) FILTER (WHERE name = 'engagement') > 0 \
-             THEN round(coalesce(sum(engagement_time) FILTER (WHERE name = 'engagement'), 0) / 1000.0 \
-             / count(DISTINCT session_id) FILTER (WHERE name = 'engagement')) END)::bigint"
-        }
-        _ => unreachable!(),
+        Metric::Visitors => &["visitors"],
+        Metric::Visits => &["visits"],
+        Metric::Pageviews => &["pageviews"],
+        Metric::Events => &["events"],
+        Metric::BounceRate => &["br_b", "br_v"],
+        Metric::VisitDuration => &["vd_sum", "vd_v"],
+        Metric::ViewsPerVisit => &["vpv_pv", "vpv_v"],
+        Metric::TimeOnPage => &["top_sum", "top_v"],
+        _ => &[],
     }
 }
 
-fn session_metric_sql(m: Metric) -> &'static str {
-    match m {
-        Metric::Visitors => "count(DISTINCT user_id)::bigint",
-        Metric::Visits => "count(*)::bigint",
-        Metric::Pageviews => "coalesce(sum(pageviews), 0)::bigint",
-        Metric::Events => "coalesce(sum(events), 0)::bigint",
-        Metric::VisitDuration => "coalesce(round(avg(duration)), 0)::bigint",
-        Metric::ViewsPerVisit => "coalesce(round(avg(pageviews), 2), 0)::float8",
-        _ => unreachable!(),
-    }
-}
-
-/// The page filters of the query, used by bounce_rate (`session_metric(:bounce_rate, _)`):
-/// only sessions that entered on a filtered page count.
-fn push_bounce_rate(qb: &mut Qb<'_>, q: &Query) {
+/// Native SQL for one component on `table`.
+fn push_native_comp(qb: &mut Qb<'_>, q: &Query, table: Table, comp: &str) {
     let page_filters: Vec<Filter> = q
         .filters
         .iter()
@@ -513,20 +502,47 @@ fn push_bounce_rate(qb: &mut Qb<'_>, q: &Query) {
             ..f.clone()
         })
         .collect();
-    let cond = |qb: &mut Qb<'_>| {
+    // `session_metric(:bounce_rate, _)`: with a page filter only sessions that entered on
+    // a filtered page count.
+    let entry_cond = |qb: &mut Qb<'_>| {
         qb.push("true");
         for f in &page_filters {
             push_filter(qb, q, f);
         }
     };
-    qb.push("coalesce(round(100.0 * count(*) FILTER (WHERE is_bounce AND ");
-    cond(qb);
-    qb.push(") / nullif(count(*) FILTER (WHERE ");
-    cond(qb);
-    qb.push("), 0)), 0)::bigint");
+    let sql = match (table, comp) {
+        (Table::Events, "visitors") => "count(DISTINCT user_id)",
+        (Table::Events, "visits") => "count(DISTINCT session_id)",
+        (Table::Events, "pageviews") => "count(*) FILTER (WHERE name = 'pageview')",
+        (Table::Events, "events") => "count(*) FILTER (WHERE name <> 'engagement')",
+        (Table::Events, "top_sum") => {
+            "coalesce(sum(engagement_time) FILTER (WHERE name = 'engagement'), 0) / 1000.0"
+        }
+        (Table::Events, "top_v") => "count(DISTINCT session_id) FILTER (WHERE name = 'engagement')",
+        (_, "visitors") => "count(DISTINCT user_id)",
+        (Table::SessionsSmeared, "visits") => "count(DISTINCT session_id)",
+        (_, "visits") | (_, "vd_v") | (_, "vpv_v") => "count(*)",
+        (_, "pageviews") | (_, "vpv_pv") => "coalesce(sum(pageviews), 0)",
+        (_, "events") => "coalesce(sum(events), 0)",
+        (_, "vd_sum") => "coalesce(sum(duration), 0)",
+        (_, "br_b") => {
+            qb.push("(count(*) FILTER (WHERE is_bounce AND ");
+            entry_cond(qb);
+            qb.push("))::float8");
+            return;
+        }
+        (_, "br_v") => {
+            qb.push("(count(*) FILTER (WHERE ");
+            entry_cond(qb);
+            qb.push("))::float8");
+            return;
+        }
+        _ => "0",
+    };
+    qb.push(format!("({sql})::float8"));
 }
 
-/// Builds `SELECT d0, d1, ..., metrics FROM <table> ... GROUP BY dims`.
+/// Builds `SELECT d0, d1, ..., components FROM <table> ... GROUP BY dims`.
 fn push_part(
     qb: &mut Qb<'_>,
     q: &Query,
@@ -539,27 +555,13 @@ fn push_part(
         push_dim(qb, q, d, table)?;
         qb.push(format!(" AS d{i}, "));
     }
-    for (i, m) in metrics.iter().enumerate() {
-        if i > 0 {
-            qb.push(", ");
+    for m in metrics {
+        for c in comps(*m) {
+            push_native_comp(qb, q, table, c);
+            qb.push(format!(" AS {c}, "));
         }
-        match (table, m) {
-            (Table::Events, m) => {
-                qb.push(event_metric_sql(*m));
-            }
-            (_, Metric::BounceRate) => push_bounce_rate(qb, q),
-            (Table::SessionsSmeared, Metric::Visits) => {
-                qb.push("count(DISTINCT session_id)::bigint");
-            }
-            (_, m) => {
-                qb.push(session_metric_sql(*m));
-            }
-        }
-        qb.push(format!(" AS {}", m.name()));
     }
-    if metrics.is_empty() {
-        qb.push("1 AS _one");
-    }
+    qb.push("1 AS _one");
     match table {
         Table::Events => {
             qb.push(" FROM events");
@@ -607,16 +609,371 @@ fn push_part(
             push_sessions_where(qb, q);
         }
     }
-    if !dims.is_empty() {
+    push_group_by(qb, dims.len());
+    Ok(())
+}
+
+fn push_group_by(qb: &mut Qb<'_>, n: usize) {
+    if n > 0 {
         qb.push(" GROUP BY ");
-        for i in 0..dims.len() {
-            if i > 0 {
-                qb.push(", ");
-            }
-            qb.push(format!("d{i}"));
+        qb.push(
+            (0..n)
+                .map(|i| format!("d{i}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Imported data (`Plausible.Stats.Imported`)
+
+/// Which imported table(s) answer a query (`Imported.Base.decide_tables/1`).
+#[derive(Clone, Debug, PartialEq)]
+enum ImportPlan {
+    Table(&'static str),
+    /// `event:goal` breakdown: event goals from imported_custom_events, page goals from
+    /// imported_pages.
+    Goals,
+}
+
+/// Imported table and column for a property column.
+fn imported_column(c: &Column) -> Option<(&'static str, &'static str)> {
+    Some(match c {
+        Column::Event("referrer_source") => ("imported_sources", "source"),
+        Column::Event("acquisition_channel") => ("imported_sources", "channel"),
+        Column::Event("referrer") => ("imported_sources", "referrer"),
+        Column::Event("utm_source") => ("imported_sources", "utm_source"),
+        Column::Event("utm_medium") => ("imported_sources", "utm_medium"),
+        Column::Event("utm_campaign") => ("imported_sources", "utm_campaign"),
+        Column::Event("utm_content") => ("imported_sources", "utm_content"),
+        Column::Event("utm_term") => ("imported_sources", "utm_term"),
+        Column::SessionOnly("entry_page") => ("imported_entry_pages", "entry_page"),
+        Column::SessionOnly("exit_page") => ("imported_exit_pages", "exit_page"),
+        Column::Event("country_code") => ("imported_locations", "country"),
+        Column::Event("subdivision1_code") => ("imported_locations", "region"),
+        Column::Event("city_geoname_id") => ("imported_locations", "city::text"),
+        Column::Event("screen_size") => ("imported_devices", "device"),
+        Column::Event("browser") => ("imported_browsers", "browser"),
+        Column::Event("browser_version") => ("imported_browsers", "browser_version"),
+        Column::Event("operating_system") => ("imported_operating_systems", "operating_system"),
+        Column::Event("operating_system_version") => {
+            ("imported_operating_systems", "operating_system_version")
+        }
+        Column::Event("pathname") => ("imported_pages", "page"),
+        Column::Event("hostname") => ("imported_pages", "hostname"),
+        Column::Event("name") => ("imported_custom_events", "name"),
+        _ => return None,
+    })
+}
+
+fn goal_import_table(g: &Goal) -> Option<&'static str> {
+    if !g.custom_props.is_empty() {
+        return None;
+    }
+    match g.kind() {
+        GoalKind::Event => Some("imported_custom_events"),
+        GoalKind::Page => Some("imported_pages"),
+        GoalKind::Scroll => None,
+    }
+}
+
+fn import_plan(q: &Query, dims: &[Dim]) -> Option<ImportPlan> {
+    if !q.include_imported || q.realtime_minutes.is_some() {
+        return None;
+    }
+    if dims
+        .iter()
+        .any(|d| matches!(d, Dim::Time(Interval::Hour | Interval::Minute)))
+    {
+        return None;
+    }
+    let goal_dim = dims
+        .iter()
+        .any(|d| matches!(d, Dim::Prop(p) if p == "event:goal"));
+    if goal_dim {
+        let only_goal_filters = q.filters.iter().all(|f| f.column == Column::Goal);
+        let one_dim = dims.iter().filter(|d| matches!(d, Dim::Prop(_))).count() == 1;
+        return (only_goal_filters && one_dim).then_some(ImportPlan::Goals);
+    }
+    let mut tables: Vec<Option<&'static str>> = vec![];
+    for d in dims {
+        if let Some(c) = dim_column(d).ok()? {
+            tables.push(imported_column(&c).map(|t| t.0));
         }
     }
-    Ok(())
+    for f in &q.filters {
+        if f.column == Column::Goal {
+            for g in q
+                .goals
+                .iter()
+                .filter(|g| f.values.contains(&g.display_name))
+            {
+                tables.push(goal_import_table(g));
+            }
+        } else {
+            tables.push(imported_column(&f.column).map(|t| t.0));
+        }
+    }
+    tables.sort();
+    tables.dedup();
+    match tables.as_slice() {
+        [] => Some(ImportPlan::Table("imported_visitors")),
+        [Some(t)] => Some(ImportPlan::Table(t)),
+        _ => None,
+    }
+}
+
+/// Imported SQL for one component, summed over rows of `table`
+/// (`Imported.SQL.Expression.select_metric/3`).
+fn imported_comp_sql(table: &str, comp: &str) -> &'static str {
+    let custom = table == "imported_custom_events";
+    let pages = table == "imported_pages";
+    let visits_col = match table {
+        "imported_exit_pages" => "exits",
+        "imported_entry_pages" => "entrances",
+        _ => "visits",
+    };
+    match comp {
+        "visitors" => "visitors",
+        "visits" | "br_v" | "vd_v" | "vpv_v" if custom => "0",
+        "br_b" | "br_v" | "vd_sum" | "vd_v" | "vpv_pv" | "vpv_v" if pages => "0",
+        "visits" | "br_v" | "vd_v" | "vpv_v" => match visits_col {
+            "exits" => "exits",
+            "entrances" => "entrances",
+            _ => "visits",
+        },
+        "pageviews" | "vpv_pv" if custom => "0",
+        "pageviews" | "vpv_pv" => "pageviews",
+        "events" if custom => "events",
+        "events" => "pageviews",
+        "br_b" => "bounces",
+        "vd_sum" => "visit_duration",
+        "top_sum" if pages => "total_time_on_page",
+        "top_v" if pages => "total_time_on_page_visits",
+        "sd_sum" if pages => "total_scroll_depth",
+        "sd_v" if pages => "total_scroll_depth_visits",
+        _ => "0",
+    }
+}
+
+fn push_imported_where(qb: &mut Qb<'_>, q: &Query, table: &str) {
+    qb.push(" WHERE i.site_id = ");
+    qb.push_bind(q.site_id);
+    qb.push(" AND i.import_id IN (SELECT id FROM site_imports WHERE site_id = ");
+    qb.push_bind(q.site_id);
+    qb.push(" AND status = 'completed' UNION ALL SELECT 0 WHERE EXISTS (SELECT 1 FROM site_imports WHERE site_id = ");
+    qb.push_bind(q.site_id);
+    qb.push(" AND status = 'completed' AND legacy))");
+    qb.push(" AND i.date >= ");
+    qb.push_bind(q.range.from);
+    qb.push(" AND i.date <= ");
+    qb.push_bind(q.range.to);
+    for f in &q.filters {
+        if f.column == Column::Goal {
+            let goals: Vec<&Goal> = q
+                .goals
+                .iter()
+                .filter(|g| f.values.contains(&g.display_name))
+                .filter(|g| goal_import_table(g) == Some(table))
+                .collect();
+            qb.push(if f.negate { " AND NOT (" } else { " AND (" });
+            if goals.is_empty() {
+                qb.push("false");
+            }
+            for (i, g) in goals.iter().enumerate() {
+                if i > 0 {
+                    qb.push(" OR ");
+                }
+                push_imported_goal_match(qb, g);
+            }
+            qb.push(")");
+            continue;
+        }
+        let Some((_, col)) = imported_column(&f.column) else {
+            continue;
+        };
+        qb.push(if f.negate {
+            " AND NOT coalesce(("
+        } else {
+            " AND ("
+        });
+        qb.push(format!("i.{col}"));
+        if let Some(re) = &f.regex {
+            qb.push(" ~ ");
+            qb.push_bind(re.clone());
+        } else {
+            qb.push(" = ANY(");
+            qb.push_bind(f.values.clone());
+            qb.push(")");
+        }
+        qb.push(if f.negate { "), false)" } else { ")" });
+    }
+}
+
+fn push_imported_goal_match(qb: &mut Qb<'_>, g: &Goal) {
+    match g.kind() {
+        GoalKind::Event => {
+            qb.push("i.name = ");
+            qb.push_bind(g.event_name.clone().unwrap_or_default());
+        }
+        _ => {
+            qb.push("i.page ~ ");
+            qb.push_bind(crate::query::page_regex(
+                g.page_path.as_deref().unwrap_or_default(),
+            ));
+        }
+    }
+}
+
+fn push_imported_dim(qb: &mut Qb<'_>, q: &Query, d: &Dim) {
+    match d {
+        Dim::Time(Interval::Date) => {
+            qb.push("to_char(i.date, 'YYYY-MM-DD')");
+        }
+        Dim::Time(Interval::Month) => {
+            qb.push("to_char(date_trunc('month', i.date), 'YYYY-MM-DD')");
+        }
+        Dim::Time(_) => {
+            qb.push("to_char(greatest(date_trunc('week', i.date)::date, ");
+            qb.push_bind(q.range.from);
+            qb.push("::date), 'YYYY-MM-DD')");
+        }
+        Dim::Prop(p) => {
+            let col = property(p)
+                .ok()
+                .and_then(|(c, _)| imported_column(&c))
+                .map(|t| t.1)
+                .unwrap_or("''");
+            qb.push(format!("(i.{col})::text"));
+        }
+    }
+}
+
+/// The `imp` part: imported rows grouped by the same dimensions, with the same components.
+fn push_imported_part(
+    qb: &mut Qb<'_>,
+    q: &Query,
+    dims: &[Dim],
+    comp_names: &[&str],
+    plan: &ImportPlan,
+) {
+    let wants_pageviews = comp_names
+        .iter()
+        .any(|c| *c == "pageviews" || *c == "vpv_pv");
+    match plan {
+        ImportPlan::Table(table) => {
+            qb.push("SELECT ");
+            for (i, d) in dims.iter().enumerate() {
+                push_imported_dim(qb, q, d);
+                qb.push(format!(" AS d{i}, "));
+            }
+            for c in comp_names {
+                qb.push(format!(
+                    "coalesce(sum(i.{}), 0)::float8 AS {c}, ",
+                    imported_comp_sql(table, c)
+                ));
+            }
+            qb.push(format!("1 AS _one FROM {table} i"));
+            push_imported_where(qb, q, table);
+            qb.push(" AND i.visitors > 0");
+            if wants_pageviews && *table != "imported_custom_events" {
+                qb.push(" AND i.pageviews > 0");
+            }
+            for (i, d) in dims.iter().enumerate() {
+                // `filter_group_values/2`: no blank rows for these dimensions.
+                if let Dim::Prop(p) = d {
+                    let skip = match p.as_str() {
+                        "visit:utm_source" | "visit:utm_medium" | "visit:utm_campaign"
+                        | "visit:utm_content" | "visit:utm_term" | "visit:region" => Some("''"),
+                        "visit:city" => Some("'0'"),
+                        "visit:country" => Some("'ZZ'"),
+                        _ => None,
+                    };
+                    if let Some(v) = skip {
+                        qb.push(" AND ");
+                        push_imported_dim(qb, q, &dims[i]);
+                        qb.push(format!(" <> {v}"));
+                    }
+                }
+            }
+            push_group_by(qb, dims.len());
+        }
+        ImportPlan::Goals => {
+            let goals = matching_goals(q);
+            qb.push("SELECT d0, ");
+            for c in comp_names {
+                qb.push(format!("coalesce(sum({c}), 0)::float8 AS {c}, "));
+            }
+            qb.push("1 AS _one FROM (");
+            let mut first = true;
+            for table in ["imported_custom_events", "imported_pages"] {
+                for (idx, g) in goals.iter().enumerate() {
+                    if goal_import_table(g) != Some(table) {
+                        continue;
+                    }
+                    if !first {
+                        qb.push(" UNION ALL ");
+                    }
+                    first = false;
+                    qb.push(format!("SELECT '{}' AS d0", idx + 1));
+                    for c in comp_names {
+                        qb.push(format!(", i.{} AS {c}", imported_comp_sql(table, c)));
+                    }
+                    qb.push(format!(" FROM {table} i"));
+                    push_imported_where(qb, q, table);
+                    qb.push(" AND i.visitors > 0 AND ");
+                    push_imported_goal_match(qb, g);
+                }
+            }
+            if first {
+                qb.push("SELECT NULL::text AS d0");
+                for c in comp_names {
+                    qb.push(format!(", 0 AS {c}"));
+                }
+                qb.push(" WHERE false");
+            }
+            qb.push(") x GROUP BY d0");
+        }
+    }
+}
+
+/// Final metric expression over the joined parts.
+fn push_final_metric(qb: &mut Qb<'_>, m: Metric, part: usize, imported: bool) {
+    let n = |c: &str| {
+        if imported {
+            format!("(coalesce(p{part}.{c}, 0) + coalesce(imp.{c}, 0))")
+        } else {
+            format!("coalesce(p{part}.{c}, 0)")
+        }
+    };
+    let sql = match m {
+        Metric::Visitors | Metric::Visits | Metric::Pageviews | Metric::Events => {
+            format!("({})::bigint", n(comps(m)[0]))
+        }
+        Metric::BounceRate => format!(
+            "coalesce(round(100 * {} / nullif({}, 0)), 0)::bigint",
+            n("br_b"),
+            n("br_v")
+        ),
+        Metric::VisitDuration => format!(
+            "coalesce(round({} / nullif({}, 0)), 0)::bigint",
+            n("vd_sum"),
+            n("vd_v")
+        ),
+        Metric::ViewsPerVisit => format!(
+            "coalesce(round(({} / nullif({}, 0))::numeric, 2), 0)::float8",
+            n("vpv_pv"),
+            n("vpv_v")
+        ),
+        Metric::TimeOnPage => format!(
+            "round({} / nullif({}, 0))::bigint",
+            n("top_sum"),
+            n("top_v")
+        ),
+        _ => "NULL".to_string(),
+    };
+    qb.push(format!("{sql} AS {}, ", m.name()));
 }
 
 /// Ordering and pagination for `run`.
@@ -627,7 +984,8 @@ pub struct Page {
     pub offset: i64,
 }
 
-/// Base metrics (no special metrics) for the dimensions, in one SQL statement.
+/// Base metrics (no special metrics) for the dimensions, in one SQL statement, with
+/// imported data added when the query includes it and the imported schema supports it.
 async fn run_base(
     pool: &PgPool,
     q: &Query,
@@ -650,6 +1008,7 @@ async fn run_base(
         // Only special metrics: drive rows from visitors on events.
         parts.push((Table::Events, vec![Metric::Visitors]));
     }
+    let plan = import_plan(q, dims);
     let event_dims = dims.iter().any(|d| {
         dim_column(d)
             .ok()
@@ -665,6 +1024,15 @@ async fn run_base(
         push_part(&mut qb, q, dims, ms, *table)?;
         qb.push(")");
     }
+    if let Some(plan) = &plan {
+        let names: Vec<&str> = parts
+            .iter()
+            .flat_map(|(_, ms)| ms.iter().flat_map(|m| comps(*m).iter().copied()))
+            .collect();
+        qb.push(", imp AS (");
+        push_imported_part(&mut qb, q, dims, &names, plan);
+        qb.push(")");
+    }
     qb.push(" SELECT ");
     let dcols: Vec<String> = (0..dims.len()).map(|i| format!("d{i}")).collect();
     for c in &dcols {
@@ -674,7 +1042,7 @@ async fn run_base(
     for (i, (_, ms)) in parts.iter().enumerate() {
         for m in ms {
             all_metrics.push(*m);
-            qb.push(format!("p{i}.{} AS {}, ", m.name(), m.name()));
+            push_final_metric(&mut qb, *m, i, plan.is_some());
         }
     }
     qb.push("1 AS _one FROM p0");
@@ -686,6 +1054,13 @@ async fn run_base(
             qb.push(format!(" CROSS JOIN p{i}"));
         } else {
             qb.push(format!(" {join} JOIN p{i} USING ({})", dcols.join(", ")));
+        }
+    }
+    if plan.is_some() {
+        if dcols.is_empty() {
+            qb.push(" CROSS JOIN imp");
+        } else {
+            qb.push(format!(" FULL JOIN imp USING ({})", dcols.join(", ")));
         }
     }
     if let Some(p) = page {
@@ -748,42 +1123,64 @@ async fn run_base(
 }
 
 /// `SpecialMetrics.add_special_metric(q, :scroll_depth, ...)`: per dimension, the average over
-/// sessions of the deepest scroll.
+/// sessions of the deepest scroll, with imported page totals added.
 async fn scroll_depth(
     pool: &PgPool,
     q: &Query,
     dims: &[Dim],
 ) -> Result<HashMap<Vec<String>, Value>, QueryError> {
-    let mut qb = Qb::new("SELECT ");
-    for i in 0..dims.len() {
-        qb.push(format!("d{i}, "));
-    }
-    qb.push("round(avg(m))::bigint AS v FROM (SELECT ");
-    for (i, d) in dims.iter().enumerate() {
-        push_dim(&mut qb, q, d, Table::Events)?;
-        qb.push(format!(" AS d{i}, "));
-    }
-    qb.push("session_id, max(scroll_depth) AS m FROM events");
     let goal_dim = dims
         .iter()
         .any(|d| matches!(d, Dim::Prop(p) if p == "event:goal"));
     if goal_dim {
         return Ok(HashMap::new());
     }
+    let dcols: Vec<String> = (0..dims.len()).map(|i| format!("d{i}")).collect();
+    let mut qb = Qb::new("WITH nat AS (SELECT ");
+    for c in &dcols {
+        qb.push(format!("{c}, "));
+    }
+    qb.push("sum(m)::float8 AS sd_sum, count(*)::float8 AS sd_v FROM (SELECT ");
+    for (i, d) in dims.iter().enumerate() {
+        push_dim(&mut qb, q, d, Table::Events)?;
+        qb.push(format!(" AS d{i}, "));
+    }
+    qb.push("session_id, max(scroll_depth) AS m FROM events");
     push_events_where(&mut qb, q, true);
     qb.push(" AND name = 'engagement' AND scroll_depth <= 100 GROUP BY ");
-    for i in 0..dims.len() {
-        qb.push(format!("d{i}, "));
+    for c in &dcols {
+        qb.push(format!("{c}, "));
     }
     qb.push("session_id) x");
-    if !dims.is_empty() {
-        qb.push(" GROUP BY ");
-        qb.push(
-            (0..dims.len())
-                .map(|i| format!("d{i}"))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+    push_group_by(&mut qb, dims.len());
+    qb.push(")");
+    let plan = import_plan(q, dims).filter(|p| *p == ImportPlan::Table("imported_pages"));
+    if let Some(plan) = &plan {
+        qb.push(", imp AS (");
+        push_imported_part(&mut qb, q, dims, &["sd_sum", "sd_v"], plan);
+        qb.push(")");
+    }
+    qb.push(" SELECT ");
+    for c in &dcols {
+        qb.push(format!("{c}, "));
+    }
+    let (s, v) = if plan.is_some() {
+        (
+            "coalesce(nat.sd_sum, 0) + coalesce(imp.sd_sum, 0)",
+            "coalesce(nat.sd_v, 0) + coalesce(imp.sd_v, 0)",
+        )
+    } else {
+        ("coalesce(nat.sd_sum, 0)", "coalesce(nat.sd_v, 0)")
+    };
+    qb.push(format!(
+        "round(({s}) / nullif({v}, 0))::bigint AS v FROM nat"
+    ));
+    if plan.is_some() {
+        if dcols.is_empty() {
+            qb.push(" CROSS JOIN imp");
+        } else {
+            qb.push(format!(" FULL JOIN imp USING ({})", dcols.join(", ")));
+        }
     }
     let rows = qb.build().fetch_all(pool).await.map_err(db_err)?;
     Ok(rows

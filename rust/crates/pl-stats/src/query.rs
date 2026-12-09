@@ -277,6 +277,8 @@ pub struct Query {
     pub filters: Vec<Filter>,
     /// The site's goals, needed for `event:goal` filters and breakdowns.
     pub goals: Vec<Goal>,
+    /// `with_imported=true`: add rows from completed imports (CE's Imported.merge).
+    pub include_imported: bool,
 }
 
 impl Query {
@@ -288,6 +290,7 @@ impl Query {
             realtime_minutes: None,
             filters: vec![],
             goals: vec![],
+            include_imported: false,
         }
     }
 }
