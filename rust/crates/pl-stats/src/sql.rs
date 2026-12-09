@@ -1393,6 +1393,7 @@ pub async fn run(
                 | Metric::GroupConversionRate
                 | Metric::Percentage
                 | Metric::ScrollDepth
+                | Metric::ExitRate
         )
     };
     let mut base: Vec<Metric> = metrics.iter().copied().filter(|m| !special(m)).collect();
@@ -1404,6 +1405,9 @@ pub async fn run(
     });
     if (needs_visitors || base.is_empty()) && !base.contains(&Metric::Visitors) {
         base.push(Metric::Visitors);
+    }
+    if metrics.contains(&Metric::ExitRate) && !base.contains(&Metric::Visits) {
+        base.push(Metric::Visits);
     }
     let rust_order = page.as_ref().is_some_and(|p| {
         p.order_by.iter().any(
@@ -1461,6 +1465,45 @@ pub async fn run(
                 Value::Null
             };
             r.metrics.insert("percentage", p);
+        }
+    }
+    if metrics.contains(&Metric::ExitRate) {
+        // SpecialMetrics :exit_rate: exits (visits by exit page) over that page's pageviews,
+        // with top-level exit_page filters removed from the pageviews query.
+        let pages: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.dims.first().cloned())
+            .collect();
+        let mut pq = q.clone();
+        pq.filters
+            .retain(|f| f.tree.is_some() || f.column != Column::SessionOnly("exit_page"));
+        let pv: HashMap<String, i64> = if pages.is_empty() {
+            HashMap::new()
+        } else {
+            pq.filters
+                .push(Filter::leaf(Column::Event("pathname"), false, pages, None));
+            run_base(
+                pool,
+                &pq,
+                &[Dim::Prop("event:page".into())],
+                &[Metric::Pageviews],
+                None,
+            )
+            .await?
+            .into_iter()
+            .filter_map(|r| {
+                let v = r.metrics.get("pageviews").and_then(Value::as_i64)?;
+                Some((r.dims.into_iter().next()?, v))
+            })
+            .collect()
+        };
+        for r in &mut rows {
+            let exits = r.metrics.get("visits").and_then(Value::as_i64).unwrap_or(0);
+            let rate = match r.dims.first().and_then(|d| pv.get(d)) {
+                Some(&p) if p > 0 => json!(((exits as f64 / p as f64) * 1000.0).round() / 10.0),
+                _ => Value::Null,
+            };
+            r.metrics.insert("exit_rate", rate);
         }
     }
     if metrics.contains(&Metric::ScrollDepth) {
@@ -1551,7 +1594,9 @@ fn zero(m: Metric) -> Value {
         Metric::ViewsPerVisit | Metric::ConversionRate | Metric::GroupConversionRate => {
             json!(0.0)
         }
-        Metric::TimeOnPage | Metric::ScrollDepth | Metric::Percentage => Value::Null,
+        Metric::TimeOnPage | Metric::ScrollDepth | Metric::Percentage | Metric::ExitRate => {
+            Value::Null
+        }
         _ => json!(0),
     }
 }
@@ -1589,6 +1634,10 @@ pub fn change(m: Metric, old: &Value, new: &Value) -> Value {
                 _ => Value::Null,
             }
         }
+        Metric::ExitRate => match (old.as_f64(), new.as_f64()) {
+            (Some(o), Some(n)) => json!(((n - o) * 10.0).round() / 10.0),
+            _ => Value::Null,
+        },
         Metric::BounceRate => match (old.as_i64(), new.as_i64()) {
             (Some(o), Some(n)) if o > 0 => json!(n - o),
             _ => Value::Null,
@@ -1648,6 +1697,72 @@ pub fn previous_period(range: DateRange, today: Date) -> DateRange {
         from: range.from - Duration::days(days),
         to: last - Duration::days(days),
     }
+}
+
+/// `include.compare` / the dashboard's `comparison` param.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareMode {
+    PreviousPeriod,
+    YearOverYear,
+    Custom(DateRange),
+}
+
+/// `Comparisons.get_comparison_date_range/1` with `match_day_of_week`.
+pub fn comparison_range(
+    range: DateRange,
+    today: Date,
+    mode: CompareMode,
+    match_day_of_week: bool,
+) -> DateRange {
+    let src = DateRange {
+        from: range.from,
+        to: range.to.min(today).max(range.from),
+    };
+    let cmp = match mode {
+        CompareMode::Custom(r) => return r,
+        CompareMode::PreviousPeriod => previous_period(range, today),
+        CompareMode::YearOverYear => {
+            let from = shift_year_back(src.from);
+            DateRange {
+                from,
+                to: from + (src.to - src.from),
+            }
+        }
+    };
+    if !match_day_of_week {
+        return cmp;
+    }
+    let first = shift_to_nearest(src.from.weekday(), cmp.from, src.from);
+    let shift = first - cmp.from;
+    DateRange {
+        from: first,
+        to: cmp.to + shift,
+    }
+}
+
+/// Elixir `Date.shift(date, year: -1)`: Feb 29 becomes Feb 28.
+fn shift_year_back(d: Date) -> Date {
+    Date::from_calendar_date(d.year() - 1, d.month(), d.day()).unwrap_or_else(|_| {
+        Date::from_calendar_date(d.year() - 1, d.month(), d.day() - 1).expect("valid date")
+    })
+}
+
+fn shift_to_nearest(dow: Weekday, date: Date, reject: Date) -> Date {
+    if date.weekday() == dow {
+        return date;
+    }
+    let mut next = date + Duration::days(1);
+    while next.weekday() != dow {
+        next += Duration::days(1);
+    }
+    let mut prev = date - Duration::days(1);
+    while prev.weekday() != dow {
+        prev -= Duration::days(1);
+    }
+    let mut cands = [next, prev];
+    // Enum.sort_by is stable: on a tie `next` stays first.
+    cands.sort_by_key(|c| (*c - date).whole_days().abs());
+    cands.into_iter().find(|c| *c != reject).unwrap_or(next)
 }
 
 /// Bucket labels for a timeseries, in order, as upstream fills them.
@@ -1966,11 +2081,56 @@ fn push_goal_match_aliased(qb: &mut Qb<'_>, g: &Goal) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn comparison_modes() {
+        use time::macros::date;
+        let r = DateRange {
+            from: date!(2023 - 01 - 01),
+            to: date!(2023 - 01 - 31),
+        };
+        let today = date!(2023 - 06 - 01);
+        let yoy = comparison_range(r, today, CompareMode::YearOverYear, false);
+        assert_eq!(
+            (yoy.from, yoy.to),
+            (date!(2022 - 01 - 01), date!(2022 - 01 - 31))
+        );
+        // CE doc: Sunday 2023-01-01 matches Sunday 2022-01-02.
+        let m = comparison_range(r, today, CompareMode::YearOverYear, true);
+        assert_eq!(
+            (m.from, m.to),
+            (date!(2022 - 01 - 02), date!(2022 - 02 - 01))
+        );
+        let pp = comparison_range(r, today, CompareMode::PreviousPeriod, false);
+        assert_eq!(
+            (pp.from, pp.to),
+            (date!(2022 - 12 - 01), date!(2022 - 12 - 31))
+        );
+        let leap = DateRange {
+            from: date!(2024 - 02 - 29),
+            to: date!(2024 - 03 - 01),
+        };
+        let l = comparison_range(
+            leap,
+            date!(2024 - 06 - 01),
+            CompareMode::YearOverYear,
+            false,
+        );
+        assert_eq!(
+            (l.from, l.to),
+            (date!(2023 - 02 - 28), date!(2023 - 03 - 01))
+        );
+        let c = DateRange {
+            from: date!(2020 - 05 - 05),
+            to: date!(2020 - 05 - 09),
+        };
+        assert_eq!(comparison_range(r, today, CompareMode::Custom(c), true), c);
+    }
+
     use super::*;
     use time::macros::{date, datetime};
 
     #[test]
-    fn comparison_range() {
+    fn previous_period_range() {
         let r = DateRange {
             from: date!(2026 - 03 - 01),
             to: date!(2026 - 03 - 31),

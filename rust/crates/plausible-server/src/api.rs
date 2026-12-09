@@ -311,26 +311,70 @@ async fn aggregate(
         (Ok(q), Ok(m)) => (q, m),
         (Err(r), _) | (_, Err(r)) => return r,
     };
-    let compare = match p.get("compare").map(String::as_str) {
-        None | Some("") => None,
-        Some("previous_period") if q.realtime_minutes.is_none() => {
-            let today = sql::today_in(&st.pool, &site.timezone)
-                .await
-                .unwrap_or(q.range.to);
-            let mut cq = q.clone();
-            cq.range = sql::previous_period(q.range, today);
-            Some(cq)
+    // v1: `compare=previous_period`. Dashboard (CE's internal API names): `comparison=
+    // previous_period|year_over_year|custom` with `compare_from`/`compare_to` and
+    // `match_day_of_week=true`; the response then names the comparison dates.
+    let mode = match (
+        p.get("compare").map(String::as_str),
+        p.get("comparison").map(String::as_str),
+    ) {
+        (None | Some(""), None | Some("") | Some("off")) => None,
+        (Some("previous_period"), _) | (_, Some("previous_period")) => {
+            Some(sql::CompareMode::PreviousPeriod)
         }
-        Some("previous_period") => None,
-        Some(other) => {
+        (None | Some(""), Some("year_over_year")) => Some(sql::CompareMode::YearOverYear),
+        (None | Some(""), Some("custom")) => {
+            let d = |k: &str| {
+                p.get(k).and_then(|v| {
+                    time::Date::parse(v, time::macros::format_description!("[year]-[month]-[day]"))
+                        .ok()
+                })
+            };
+            match (d("compare_from"), d("compare_to")) {
+                (Some(from), Some(to)) if from <= to => {
+                    Some(sql::CompareMode::Custom(period::DateRange { from, to }))
+                }
+                _ => return err(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid compare_from/compare_to: expected two dates (YYYY-MM-DD), from <= to.",
+                ),
+            }
+        }
+        (Some(other), _) | (None, Some(other)) => {
             return err(
                 StatusCode::BAD_REQUEST,
                 format!("Error parsing `compare` parameter: invalid value `{other}`"),
             )
         }
     };
+    let compare = match mode {
+        Some(mode) if q.realtime_minutes.is_none() => {
+            let today = sql::today_in(&st.pool, &site.timezone)
+                .await
+                .unwrap_or(q.range.to);
+            let mut cq = q.clone();
+            cq.range = sql::comparison_range(
+                q.range,
+                today,
+                mode,
+                p.get("match_day_of_week").is_some_and(|v| v == "true"),
+            );
+            Some(cq)
+        }
+        _ => None,
+    };
+    let dashboard = p
+        .get("comparison")
+        .is_some_and(|c| !c.is_empty() && c != "off");
     match sql::aggregate_compare(&st.pool, &q, &m, compare.as_ref()).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Ok(results) => match compare.filter(|_| dashboard) {
+            Some(cq) => Json(json!({
+                "results": results,
+                "comparison": {"from": cq.range.from.to_string(), "to": cq.range.to.to_string()},
+            }))
+            .into_response(),
+            None => Json(json!({ "results": results })).into_response(),
+        },
         Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }

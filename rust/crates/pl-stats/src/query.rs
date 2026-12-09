@@ -25,6 +25,7 @@ pub enum Metric {
     TimeOnPage,
     ScrollDepth,
     Percentage,
+    ExitRate,
 }
 
 impl Metric {
@@ -42,7 +43,8 @@ impl Metric {
             "time_on_page" => Metric::TimeOnPage,
             "scroll_depth" => Metric::ScrollDepth,
             "percentage" => Metric::Percentage,
-            // Not yet ported: exit_rate, revenue metrics (EE only upstream).
+            "exit_rate" => Metric::ExitRate,
+            // Revenue metrics are EE only upstream.
             other => return Err(QueryError(format!("The metric `{other}` is not recognized. Find valid metrics from the documentation: https://plausible.io/docs/stats-api#metrics"))),
         })
     }
@@ -60,6 +62,7 @@ impl Metric {
             Metric::TimeOnPage => "time_on_page",
             Metric::ScrollDepth => "scroll_depth",
             Metric::Percentage => "percentage",
+            Metric::ExitRate => "exit_rate",
         }
     }
     pub fn is_session(self) -> bool {

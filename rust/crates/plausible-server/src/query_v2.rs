@@ -737,6 +737,21 @@ async fn run(st: &AppState, headers: &HeaderMap, body: &Value) -> Result<Value, 
                     "Metric `{name}` can only be queried with event:page filters or dimensions."
                 )));
             }
+            Metric::ExitRate if dim_names != ["visit:exit_page"] => {
+                return Err(bad(format!(
+                    "Metric `{name}` requires a `\"visit:exit_page\"` dimension. No other dimensions are allowed."
+                )));
+            }
+            Metric::ExitRate
+                if filters
+                    .iter()
+                    .flat_map(|f| f.leaves(true))
+                    .any(|f| f.column.is_event_only()) =>
+            {
+                return Err(bad(format!(
+                    "Metric `{name}` cannot be queried when filtering on event dimensions."
+                )));
+            }
             Metric::ViewsPerVisit if filters_on(&filters, &page_col) => {
                 return Err(bad(format!(
                     "Metric `{name}` cannot be queried with a filter on `event:page`."

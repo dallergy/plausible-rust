@@ -33,6 +33,7 @@ harness that replays the same requests against upstream and this server.
 | `Plausible.Teams.*` (memberships, invitations, site transfer, TeamRolePermissions) | `plausible-server/src/teams.rs`, `access.rs` |
 | Team force 2FA (`Teams.force_2fa`, `Auth.TOTP` enforcement), `AvatarController` (Gravatar proxy) | `teams.rs` force-2fa routes, `web.rs` CurrentUser 403, `accounts.rs` `/avatar/{hash}` |
 | `Plausible.Google.API` Search Console (`SearchConsole.Filters`, `google_search_terms`, integrations settings) | `plausible-server/src/gsc.rs`, OAuth callback in `io_routes.rs`, `pl-core/src/countries.rs` |
+| `SpecialMetrics :exit_rate`, `Comparisons` (previous_period, year_over_year, custom, match_day_of_week) | `pl-stats/src/sql.rs` `run`, `comparison_range`; dashboard params on `/api/v1/stats/aggregate` |
 | `Plausible.Site`, `Goals`, `Funnels`, `Shields`, shared links, reports, plugin tokens | `plausible-server/src/sites.rs`, `pl-core::Shields` |
 | `ScheduleEmailReports`, `SendEmailReport`, `TrafficChangeNotifier`, `CleanUserSessions`, `CleanInvitations` | `plausible-server/src/reports.rs` |
 | `PlausibleWeb.TrackerPlug`, `PlausibleWeb.Tracker.build_script` | `plausible-server/src/static_files.rs` |
@@ -74,9 +75,9 @@ harness that replays the same requests against upstream and this server.
 - Datacenter and threat IP lists, verification agent
 - City overrides (`Plausible.Ingestion.CityOverrides`), `A1` for anonymous VPN IPs,
   `path` prop sync for system events
-- Stats: exit_rate, revenue metrics (EE only), year_over_year comparison
+- Stats: revenue metrics (EE only)
 - Dashboard internal API, Sites API (EE only upstream)
-- Query API v2 gaps: `include.compare`, exit_rate, revenue metrics; segment filters resolve site segments only (not personal ones); `query.filters` echoes the input as given
+- Query API v2 gaps: `include.compare` (internal-only in CE v3.2.2, not in the public schema), revenue metrics; segment filters resolve site segments only (not personal ones); `query.filters` echoes the input as given
 - Google Search Console, SSO (EE only)
 
 ## Verification
