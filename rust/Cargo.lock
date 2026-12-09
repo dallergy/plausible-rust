@@ -1649,6 +1649,7 @@ dependencies = [
  "hex",
  "hmac",
  "libmimalloc-sys",
+ "md-5",
  "mimalloc",
  "pbkdf2",
  "pl-core",

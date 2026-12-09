@@ -119,6 +119,31 @@ pub fn two_factor_enabled(c: &Ctx, to: &str, name: Option<&str>) -> Email {
     )
 }
 
+/// `PlausibleWeb.Email.force_2fa_enabled/3` (priority email, cannot be unsubscribed from).
+pub fn force_2fa_enabled(
+    c: &Ctx,
+    to: &str,
+    name: Option<&str>,
+    team: &str,
+    enabling_email: &str,
+    setup_url: &str,
+) -> Email {
+    build(
+        c,
+        to,
+        name,
+        "Your team now requires 2FA".into(),
+        "force-2fa-enabled-email",
+        format!(
+            "{} has enabled a 2FA requirement for the \"{}\" team.<br /><br />\nPlease\n{}\nto keep access to your team on Plausible. The setup takes about a minute with any authenticator app.<br /><br />\nNeed help? Read our {}\nor reply to this email.",
+            esc(enabling_email),
+            esc(team),
+            link(setup_url, "set up 2FA now"),
+            link("https://plausible.io/docs/2fa", "2FA guide")
+        ),
+    )
+}
+
 pub fn two_factor_disabled(c: &Ctx, to: &str, name: Option<&str>) -> Email {
     build(
         c,

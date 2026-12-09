@@ -25,6 +25,7 @@ use crate::{auth, crypto, teams};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/auth/config", get(config))
+        .route("/avatar/{hash}", get(avatar))
         .route("/api/auth/csrf", get(csrf))
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
@@ -241,7 +242,13 @@ async fn user_json(st: &AppState, user_id: i64, token: Option<&[u8]>) -> Result<
         .fetch_one(&st.pool)
         .await?;
     let teams = teams::user_teams_json(&st.pool, user_id).await?;
+    let must_enable_2fa = !totp_enabled
+        && teams
+            .as_array()
+            .is_some_and(|ts| ts.iter().any(|t| t["force_2fa"] == json!(true)));
     let mut v = json!({
+        "must_enable_2fa": must_enable_2fa,
+        "avatar_url": format!("{}/avatar/{}", st.web.base_url, crate::web::gravatar_hash(&email)),
         "id": id, "name": name, "email": email, "theme": theme.unwrap_or_else(|| "system".into()),
         "email_verified": email_verified, "totp_enabled": totp_enabled,
         "previous_email": previous_email, "has_password": has_password, "teams": teams,
@@ -1263,4 +1270,34 @@ async fn totp_recovery(
 #[allow(dead_code)]
 pub async fn current_user_json(st: &AppState, u: &SessionUser) -> Result<Value, ApiError> {
     user_json(st, u.user_id, Some(&u.token)).await
+}
+
+/// `GET /avatar/:hash`: CE's AvatarController, a proxy for Gravatar so browsers never talk to it.
+async fn avatar(Path(hash): Path<String>) -> Response {
+    if hash.len() != 32 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let url = format!("https://www.gravatar.com/avatar/{hash}?s=150&d=identicon");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
+    let Ok(client) = client else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let Ok(resp) = client.get(url).send().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut headers = HeaderMap::new();
+    for name in ["content-type", "cache-control", "expires"] {
+        if let Some(v) = resp.headers().get(name).and_then(|v| v.to_str().ok()) {
+            if let Ok(v) = v.parse() {
+                headers.insert(name, v);
+            }
+        }
+    }
+    match resp.bytes().await {
+        Ok(body) => (status, headers, body).into_response(),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }

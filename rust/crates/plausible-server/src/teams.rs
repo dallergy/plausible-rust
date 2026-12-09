@@ -21,6 +21,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/teams", get(list_teams))
         .route("/api/teams/{team}", put(update_team))
+        .route("/api/teams/{team}/force-2fa/enable", post(enable_force_2fa))
+        .route(
+            "/api/teams/{team}/force-2fa/disable",
+            post(disable_force_2fa),
+        )
         .route("/api/teams/{team}/members", get(team_members))
         .route(
             "/api/teams/{team}/members/{user_id}",
@@ -78,8 +83,10 @@ fn team_role_rank(r: &str) -> Option<Role> {
 // ---------- team lookups ----------
 
 pub async fn user_teams_json(pool: &sqlx::PgPool, user_id: i64) -> Result<Value, ApiError> {
-    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
-        "SELECT t.identifier::text, t.name, tm.role, t.setup_complete FROM team_memberships tm
+    let rows: Vec<(String, String, String, bool, bool)> = sqlx::query_as(
+        "SELECT t.identifier::text, t.name, tm.role, t.setup_complete,
+                coalesce((t.policy->>'force_2fa')::boolean, false)
+         FROM team_memberships tm
          JOIN teams t ON t.id = tm.team_id WHERE tm.user_id = $1 AND tm.role <> 'guest' ORDER BY t.id",
     )
     .bind(user_id)
@@ -87,7 +94,7 @@ pub async fn user_teams_json(pool: &sqlx::PgPool, user_id: i64) -> Result<Value,
     .await?;
     Ok(json!(rows
         .into_iter()
-        .map(|(identifier, name, role, setup)| json!({ "identifier": identifier, "name": name, "role": role, "setup_complete": setup }))
+        .map(|(identifier, name, role, setup, force_2fa)| json!({ "identifier": identifier, "name": name, "role": role, "setup_complete": setup, "force_2fa": force_2fa }))
         .collect::<Vec<_>>()))
 }
 
@@ -1210,4 +1217,80 @@ async fn change_team(
     }
     move_site(&st, a.site.id, dest, true).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- force 2FA (Teams.enable_force_2fa / disable_force_2fa) ----------
+
+async fn set_force_2fa(st: &AppState, team_id: i64, on: bool) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE teams SET policy = coalesce(policy, '{}'::jsonb) || jsonb_build_object('force_2fa', $2::boolean),
+           updated_at = now() AT TIME ZONE 'UTC' WHERE id = $1",
+    )
+    .bind(team_id)
+    .bind(on)
+    .execute(&st.pool)
+    .await?;
+    Ok(())
+}
+
+async fn enable_force_2fa(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(team): Path<String>,
+) -> ApiResult {
+    let (team_id, _, _) = require_team(&st, &u, &team, true).await?;
+    set_force_2fa(&st, team_id, true).await?;
+    // Members (not guests) other than the enabling user who have no 2FA yet get an email.
+    let (team_name, ident): (String, String) =
+        sqlx::query_as("SELECT name, identifier::text FROM teams WHERE id = $1")
+            .bind(team_id)
+            .fetch_one(&st.pool)
+            .await?;
+    let members: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT u.email::text, u.name FROM team_memberships tm JOIN users u ON u.id = tm.user_id
+         WHERE tm.team_id = $1 AND tm.role <> 'guest' AND u.id <> $2 AND NOT u.totp_enabled",
+    )
+    .bind(team_id)
+    .bind(u.user_id)
+    .fetch_all(&st.pool)
+    .await?;
+    let setup = format!("{}/settings/security?__team={ident}", st.web.base_url);
+    for (email, name) in members {
+        let _ = pl_mail::enqueue(
+            &st.pool,
+            &pl_mail::templates::force_2fa_enabled(
+                &st.web.mail_ctx(),
+                &email,
+                name.as_deref(),
+                &team_name,
+                &u.email,
+                &setup,
+            ),
+        )
+        .await;
+    }
+    Ok(Json(user_teams_json(&st.pool, u.user_id).await?))
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+}
+
+async fn disable_force_2fa(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(team): Path<String>,
+    Json(b): Json<PasswordBody>,
+) -> ApiResult {
+    let (team_id, _, _) = require_team(&st, &u, &team, true).await?;
+    let hash: Option<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(u.user_id)
+        .fetch_one(&st.pool)
+        .await?;
+    if !crate::crypto::verify_password(b.password, hash).await {
+        return Err(ApiError::field("password", "Incorrect password provided."));
+    }
+    set_force_2fa(&st, team_id, false).await?;
+    Ok(Json(user_teams_json(&st.pool, u.user_id).await?))
 }

@@ -265,8 +265,35 @@ impl FromRequestParts<AppState> for CurrentUser {
                 "Please verify your email address first",
             ));
         }
+        // RequireAccount.maybe_force_2fa: members of a team that enforces 2FA must set it
+        // up before anything else (auth routes and team switching stay open).
+        let path = parts.uri.path();
+        if !u.totp_enabled && !path.starts_with("/api/auth/") && !path.starts_with("/api/teams") {
+            let forced: bool = pl_db::sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM team_memberships tm JOIN teams t ON t.id = tm.team_id
+                 WHERE tm.user_id = $1 AND tm.role <> 'guest'
+                   AND coalesce((t.policy->>'force_2fa')::boolean, false))",
+            )
+            .bind(u.user_id)
+            .fetch_one(&st.pool)
+            .await
+            .unwrap_or(false);
+            if forced {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "force_2fa: your team requires Two-Factor Authentication. Set it up to continue.",
+                ));
+            }
+        }
         Ok(CurrentUser(u))
     }
+}
+
+/// Gravatar id of an email (`Auth.User.profile_img_url`): md5 of the trimmed, lowercased email.
+pub fn gravatar_hash(email: &str) -> String {
+    use md5::Digest;
+    let d = md5::Md5::digest(email.trim().to_lowercase().as_bytes());
+    d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Client IP for rate limits.
