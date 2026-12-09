@@ -47,10 +47,28 @@ pub async fn connect(url: &str, max_connections: u32) -> anyhow::Result<PgPool> 
     Ok(pool)
 }
 
+/// Oldest Postgres the schema works on: partitioned tables with ON CONFLICT and
+/// `EXECUTE FUNCTION` triggers need PG 11; 12 is the oldest still tested here and by CE.
+pub const MIN_POSTGRES: i32 = 120000;
+
 /// Runs our migrations. Migration 0001 is Plausible CE's own Postgres schema; when we start
 /// on a database that CE already created (it has `users` but no `_sqlx_migrations` row 1),
 /// 0001 is recorded as applied without running, so CE data is adopted in place.
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
+    let version: String = sqlx::query_scalar("SHOW server_version_num")
+        .fetch_one(pool)
+        .await?;
+    let num: i32 = version.trim().parse().unwrap_or(0);
+    if num < MIN_POSTGRES {
+        let full: String = sqlx::query_scalar("SHOW server_version")
+            .fetch_one(pool)
+            .await
+            .unwrap_or_default();
+        anyhow::bail!(
+            "Postgres {full} is too old: plausible-rs needs Postgres 12 or newer \
+             (16 or 17 recommended, e.g. the postgres:17-alpine image)"
+        );
+    }
     let migrator = sqlx::migrate!("./migrations");
     adopt_ce_database(pool, &migrator).await?;
     migrator.run(pool).await?;
