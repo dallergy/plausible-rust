@@ -12,6 +12,8 @@ pub struct Config {
     pub base_url: Option<String>,
     pub maxmind_license_key: Option<String>,
     pub maxmind_edition: String,
+    /// CE's `GEONAMES_SOURCE_FILE`: a bigger GeoNames city list for city names.
+    pub geonames_source_file: Option<String>,
     pub ip_geolocation_db: Option<String>,
     pub persistent_cache_dir: std::path::PathBuf,
     pub admin_api_key: Option<String>,
@@ -33,7 +35,7 @@ fn non_empty(key: &str) -> Option<String> {
 
 /// Plausible CE variables that are accepted but have no effect yet, because the feature
 /// is not ported. Logged once at start so nobody assumes they work.
-pub const NOT_YET_USED: &[&str] = &["CLICKHOUSE_DATABASE_URL", "GEONAMES_SOURCE_FILE"];
+pub const NOT_YET_USED: &[&str] = &["CLICKHOUSE_DATABASE_URL"];
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
@@ -65,6 +67,7 @@ impl Config {
             },
             maxmind_license_key: non_empty("MAXMIND_LICENSE_KEY"),
             maxmind_edition: non_empty("MAXMIND_EDITION").unwrap_or_else(|| "GeoLite2-City".into()),
+            geonames_source_file: non_empty("GEONAMES_SOURCE_FILE"),
             ip_geolocation_db: non_empty("IP_GEOLOCATION_DB"),
             persistent_cache_dir: non_empty("PERSISTENT_CACHE_DIR")
                 .unwrap_or_else(|| "/var/lib/plausible".into())

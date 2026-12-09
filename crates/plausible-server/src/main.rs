@@ -71,6 +71,14 @@ async fn run(cfg: config::Config) -> anyhow::Result<()> {
     let pool = pl_db::connect(&cfg.database_url, cfg.db_pool_size).await?;
     pl_db::migrate(&pool).await?;
     pl_db::ensure_partitions(&pool, 2).await?;
+    {
+        let (pool, file) = (pool.clone(), cfg.geonames_source_file.clone());
+        tokio::spawn(async move {
+            if let Err(e) = pl_db::locations::seed(&pool, file.as_deref()).await {
+                tracing::warn!(error = %e, "location names not loaded");
+            }
+        });
+    }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {

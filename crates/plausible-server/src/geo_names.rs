@@ -1,5 +1,6 @@
 //! Region and city names for breakdown rows (`visit:region_name`, `visit:city_name` in CE),
-//! from `location_names` (filled at ingestion from the GeoIP database).
+//! from `location_names` (CE's `location` data, seeded by `pl_db::locations`, plus GeoIP
+//! names seen at ingestion). Like CE, an unknown region shows its code and an unknown city "N/A".
 
 use pl_db::sqlx::PgPool;
 use serde_json::{json, Value};
@@ -33,7 +34,11 @@ pub async fn label(pool: &PgPool, prop: &str, results: &mut Value) {
         names.into_iter().map(|(c, n, cc)| (c, (n, cc))).collect();
     for r in rows.iter_mut() {
         let code = r.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        let (name, country) = names.get(&code).cloned().unwrap_or((code, String::new()));
+        let (name, country) = match names.get(&code) {
+            Some(nc) => nc.clone(),
+            None if key == "city" => ("N/A".to_string(), String::new()),
+            None => (code, String::new()),
+        };
         if let Some(o) = r.as_object_mut() {
             o.insert(name_key.into(), json!(name));
             if key == "city" && !country.is_empty() {

@@ -77,7 +77,8 @@ pub fn spawn(pool: PgPool, cfg: WriterConfig) -> (WriterHandle, tokio::task::Joi
                     Some(WriteOp::Session(s)) => { sessions.insert((s.site_id, s.session_id), *s); false }
                     Some(WriteOp::Place(p)) => {
                         let (code, name, country) = *p;
-                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name, country) VALUES ($1, $2, $3) ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, country = EXCLUDED.country WHERE location_names.name <> EXCLUDED.name OR location_names.country <> EXCLUDED.country")
+                        // CE's names (seeded by `locations::seed`) win; GeoIP fills gaps and countries.
+                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name, country) VALUES ($1, $2, $3) ON CONFLICT (code) DO UPDATE SET country = EXCLUDED.country WHERE location_names.country = '' AND EXCLUDED.country <> ''")
                             .bind(code).bind(name).bind(country).execute(&pool).await {
                             tracing::warn!(error = %e, "location name not saved");
                         }

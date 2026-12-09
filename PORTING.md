@@ -66,9 +66,11 @@ harness that replays the same requests against upstream and this server.
   30 minutes). Login sessions use a `_plausible_session` cookie holding the CE
   `user_sessions` token (CE stores it inside the signed Phoenix session cookie).
 - Weekly/monthly report emails carry the same numbers as CE but a simpler HTML layout.
-- Region and city names come from the GeoIP database's English names, recorded in
-  `location_names` as visitors arrive (CE ships GeoNames data via the `location` library).
-  Places never seen by this server show their code.
+- Country, region and city names come from CE's own `location` data (plausible/location
+  @ a89bf79, the commit v3.2.2 pins), bundled in `crates/pl-db/data/locations.tsv.gz` and
+  copied into `location_names` once per version at startup (`GEONAMES_SOURCE_FILE` adds a
+  bigger city list, as in CE). A city missing from that data keeps the GeoIP name seen at
+  ingestion, where CE shows "N/A".
 - Stats: `visitors` is exact; time_on_page uses only the engagement-based metric (no legacy
   pre-engagement fallback); `period=realtime` is the last 30 minutes with minute buckets;
   timeseries also accepts `minute`, `hour` and `week` intervals (the dashboard's).
