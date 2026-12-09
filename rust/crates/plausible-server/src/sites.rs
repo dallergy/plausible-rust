@@ -82,7 +82,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/sites/{domain}/integrations/gsc", get(gsc_status))
 }
 
-const NOW: &str = "now() AT TIME ZONE 'UTC'";
+pub(crate) const NOW: &str = "now() AT TIME ZONE 'UTC'";
 
 async fn notify(st: &AppState) {
     let _ = pl_db::notify_sites_changed(&st.pool).await;
@@ -621,7 +621,7 @@ async fn list_goals(
 }
 
 #[derive(Deserialize)]
-struct GoalBody {
+pub(crate) struct GoalBody {
     event_name: Option<String>,
     page_path: Option<String>,
     display_name: Option<String>,
@@ -633,7 +633,7 @@ struct GoalBody {
 /// CE `Goal.changeset` rules: exactly one of event_name/page_path; page paths start with "/";
 /// event names up to 120 chars; display name defaults to the event name or "Visit <path>";
 /// scroll goals need a page path and a threshold of 1..100; revenue only for custom events.
-fn validate_goal(
+pub(crate) fn validate_goal(
     b: &GoalBody,
 ) -> Result<
     (
@@ -719,7 +719,7 @@ fn validate_goal(
     Ok((ev, pp, display, currency, scroll, props))
 }
 
-fn unique_violation(e: &sqlx::Error) -> bool {
+pub(crate) fn unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some("23505"))
 }
 
@@ -1497,7 +1497,14 @@ async fn create_token(
 ) -> ApiResult {
     use sha2::Digest;
     let a = access::require(&st, &u, &domain, Role::Editor).await?;
-    let raw = crypto::b64url(&crypto::random_bytes::<32>());
+    // CE Token.generate: "plausible-plugin-selfhost-" + base64 of 30 random bytes.
+    let raw = format!(
+        "plausible-plugin-selfhost-{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            crypto::random_bytes::<30>()
+        )
+    );
     let hash = sha2::Sha256::digest(raw.as_bytes()).to_vec();
     let hint = raw[raw.len() - 4..].to_string();
     sqlx::query(&format!("INSERT INTO plugins_api_tokens (id, site_id, token_hash, hint, description, inserted_at, updated_at) VALUES ($1::uuid, $2, $3, $4, $5, {NOW}, {NOW})"))

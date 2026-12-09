@@ -42,6 +42,7 @@ harness that replays the same requests against upstream and this server.
 | `StatsController.csv_export` (`GET /:domain/export`) | `plausible-server/src/csv_export.rs` (stored zip; CE deflates) |
 | `FilterSuggestions` (`/api/stats/:domain/suggestions/*`) | `pl-stats/src/sql.rs` (`filter_suggestions`, `custom_prop_value_suggestions`) |
 | `Plausible.Segments`, `Api.Internal.SegmentsController` (+ `GET /api/:domain/segments` list, `segment==id` in dashboard filters) | `plausible-server/src/segments.rs`, `query_v2::segment_filters` |
+| Plugins API v1 (`PlausibleWeb.Plugins.API.*`, `Plausible.Plugins.API.*`; tokens `plausible-plugin-selfhost-…`) | `plausible-server/src/plugins_api.rs` (no OpenAPI spec/Swagger routes) |
 | `Stats.Imported`, `Imported.Base` (merge with `with_imported=true`) | `pl-stats/src/sql.rs` (`import_plan`, `push_imported_part`) |
 
 ## Intended divergences

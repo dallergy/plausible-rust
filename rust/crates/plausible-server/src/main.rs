@@ -11,6 +11,7 @@ mod csv_export;
 mod geo_names;
 mod geoip;
 mod io_routes;
+mod plugins_api;
 mod query_v2;
 mod remote_ip;
 mod reports;
