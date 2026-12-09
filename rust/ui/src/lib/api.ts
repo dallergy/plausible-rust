@@ -29,6 +29,8 @@ async function req<T>(method: string, path: string, body?: unknown, retried = fa
   if (!res.ok) {
     if (res.status === 403 && method !== 'GET' && !retried) { csrf = null; return req<T>(method, path, body, true); }
     const err = (data && typeof data === 'object' ? data : {}) as { error?: string; message?: string; errors?: Record<string, string[]> };
+    // A team requires 2FA and this user has none: the app sends them to security settings.
+    if (res.status === 403 && String(err.error ?? '').startsWith('force_2fa')) window.dispatchEvent(new CustomEvent('pl:force2fa'));
     const fields = err.errors ? Object.entries(err.errors).map(([k, v]) => `${k} ${v.join(', ')}`).join('; ') : '';
     throw new ApiError(res.status, String(err.error ?? res.status), String(err.message ?? err.error ?? (fields || res.statusText || 'Request failed')), err.errors);
   }
@@ -47,8 +49,8 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 
 /* ---------- Accounts ---------- */
 export type Theme = 'system' | 'light' | 'dark';
-export interface TeamRef { identifier: string; name: string; role: Role; setup_complete?: boolean }
-export interface Me { id: number; name: string; email: string; theme: Theme; totp_enabled: boolean; email_verified?: boolean; previous_email?: string | null; has_password?: boolean; teams?: TeamRef[]; csrf?: string }
+export interface TeamRef { identifier: string; name: string; role: Role; setup_complete?: boolean; force_2fa?: boolean }
+export interface Me { id: number; name: string; email: string; theme: Theme; totp_enabled: boolean; email_verified?: boolean; previous_email?: string | null; has_password?: boolean; teams?: TeamRef[]; csrf?: string; must_enable_2fa?: boolean; avatar_url?: string | null }
 export interface AuthConfig { registration: 'open' | 'invite_only' | 'closed'; first_launch: boolean; email_verification: boolean; mailer_configured: boolean; product_name?: string }
 export const auth = {
   config: () => get<AuthConfig>('/api/auth/config'),
@@ -164,6 +166,7 @@ export const share = {
 /* ---------- Teams ---------- */
 export const teams = {
   update: (id: string, name: string) => put(`/api/teams/${enc(id)}`, { name }),
+  force2fa: (id: string, on: boolean, password?: string) => post<TeamRef[]>(`/api/teams/${enc(id)}/force-2fa/${on ? 'enable' : 'disable'}`, on ? {} : { password }),
   members: (id: string) => get<Members>(`/api/teams/${enc(id)}/members`),
   updateMember: (id: string, userId: number, role: Role) => put(`/api/teams/${enc(id)}/members/${userId}`, { role }),
   removeMember: (id: string, userId: number) => del(`/api/teams/${enc(id)}/members/${userId}`),

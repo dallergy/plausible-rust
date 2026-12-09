@@ -26,13 +26,19 @@ export function ThemeToggle() {
 }
 export { getTheme };
 
+let avatarUrl: string | null = null;
+let avatarFailed = false;
+/** Set once /api/auth/me loads; the top bar shows the Gravatar instead of initials when there is one. */
+export function setAvatar(url: string | null) { if (url !== avatarUrl) avatarFailed = false; avatarUrl = url; }
+
 export function TopBar({ children, initials }: { children?: ComponentChildren; initials?: string }) {
+  const [, setBroken] = useState(false);
   return <header class="topbar"><div class="topbar-in">
     <Link href="/sites" aria-label="All sites" style={{ textDecoration: 'none' }}><div class="logo" aria-hidden="true">p</div></Link>
     {children}
     <div class="spacer" />
     <span class="hide-sm"><ThemeToggle /></span>
-    {initials && <Link href="/settings" class="btn btn-icon" aria-label="Account settings" style={{ borderRadius: '50%', width: 34, height: 34, fontSize: 12, fontWeight: 600, color: 'var(--ink2)', background: 'var(--chip)' }}>{initials}</Link>}
+    {initials && <Link href="/settings" class="btn btn-icon" aria-label="Account settings" style={{ borderRadius: '50%', width: 34, height: 34, fontSize: 12, fontWeight: 600, color: 'var(--ink2)', background: 'var(--chip)', overflow: 'hidden', padding: 0 }}>{avatarUrl && !avatarFailed ? <img src={avatarUrl} alt="" width={34} height={34} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} onError={() => { avatarFailed = true; setBroken(true); }} /> : initials}</Link>}
   </div></header>;
 }
 

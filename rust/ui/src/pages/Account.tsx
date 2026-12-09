@@ -4,7 +4,7 @@ import { timeAgo } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
 import { getTheme, setTheme } from '../lib/theme';
-import { Card, ConfirmButton, Dialog, ErrorNote, Field, Skeleton, TopBar, toast } from '../components/ui';
+import { Card, ConfirmButton, Dialog, ErrorNote, Field, Skeleton, Switch, TopBar, toast } from '../components/ui';
 
 const SECTIONS: [string, string][] = [['preferences', 'Preferences'], ['security', 'Security'], ['team', 'Team'], ['api-keys', 'API keys'], ['danger-zone', 'Danger zone']];
 
@@ -21,7 +21,7 @@ export function Account({ me, section, initials, onMe }: { me: Me; section: stri
         <main>
           {sec === 'preferences' && <Preferences me={me} onMe={onMe} />}
           {sec === 'security' && <Security me={me} onMe={onMe} />}
-          {sec === 'team' && <Team me={me} />}
+          {sec === 'team' && <Team me={me} onMe={onMe} />}
           {sec === 'api-keys' && <ApiKeys />}
           {sec === 'danger-zone' && <Danger />}
         </main>
@@ -59,6 +59,7 @@ function Security({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
   const sessions = useResource(auth.sessions, []);
   const refreshMe = () => auth.me().then(onMe);
   return <>
+    {me.must_enable_2fa && <div class="notice" role="alert" style={{ borderColor: 'var(--accent)' }}><strong style={{ fontWeight: 600 }}>Your team requires two-factor authentication.</strong> Turn it on below to keep using your sites.</div>}
     <section class="card" style={{ padding: '8px 24px' }}>
       <Row title="Email" sub={`${me.email}${me.email_verified === false ? ' · not verified' : ''}${me.previous_email ? ` · changed from ${me.previous_email}` : ''}`} action={<>{me.previous_email && <button class="btn btn-sm" onClick={() => auth.cancelEmailChange().then(onMe).catch((x) => toast(x.message))}>Undo change</button>}<button class="btn btn-sm" onClick={() => setDlg('email')}>Change email</button></>} />
       <Row title="Password" sub="Use a long phrase you don't use anywhere else." action={<button class="btn btn-sm" onClick={() => setDlg('password')}>Change password</button>} />
@@ -146,7 +147,8 @@ function Danger() {
 }
 
 const TEAM_ROLES: Role[] = ['admin', 'editor', 'viewer', 'billing'];
-function Team({ me }: { me: Me }) {
+function Team({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
+  const [f2aOff, setF2aOff] = useState(false);
   const team = me.teams?.[0];
   const members = useResource(() => team ? teams.members(team.identifier) : Promise.resolve(undefined), [team?.identifier]);
   const [name, setName] = useState(team?.name || '');
@@ -160,6 +162,11 @@ function Team({ me }: { me: Me }) {
         {canManage && <button class="btn btn-primary" disabled={!name.trim() || name === team.name}>Save</button>}
       </form>
     </Card>
+    <Card title="Require two-factor authentication" desc={<>Every member must turn on 2FA. Members without it are emailed and can't use team sites until they do.{canManage && !me.totp_enabled && !team.force_2fa && <> <Link href="/settings/security">Turn on 2FA for your own account</Link> first.</>}</>}
+      action={canManage ? <Switch label="Require two-factor authentication" checked={!!team.force_2fa} disabled={!team.force_2fa && !me.totp_enabled} onChange={(on) => on
+        ? teams.force2fa(team.identifier, true).then(() => auth.me().then(onMe)).then(() => toast('Two-factor is now required')).catch((x) => toast(x.message))
+        : setF2aOff(true)} /> : <span class={'badge ' + (team.force_2fa ? 'badge-good' : '')}>{team.force_2fa ? 'Required' : 'Optional'}</span>} />
+    {f2aOff && <PwDialog title="Stop requiring two-factor" fields={[]} onClose={() => setF2aOff(false)} submit={(v) => teams.force2fa(team.identifier, false, v.password).then(() => auth.me().then(onMe))} done="Two-factor is optional again" />}
     <Card title="Team members" desc="Members see every site in the team. Admins can manage settings and people." action={canManage && <button class="btn btn-primary" onClick={() => setInviting(true)}>Invite member</button>}>
       <ErrorNote error={members.error} />
       {!members.data ? (members.error ? null : <Skeleton rows={3} h={48} />) : <div>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, setCsrf, type Me } from './lib/api';
 import { match, navigate, useLocation } from './lib/router';
 import { setTheme, themeForcedByUrl } from './lib/theme';
-import { Toaster } from './components/ui';
+import { Toaster, setAvatar } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
 import { Sites } from './pages/Sites';
 import { Account } from './pages/Account';
@@ -15,8 +15,9 @@ const initialsOf = (m?: Me | null) => (m?.name || m?.email || '?').split(/[\s@.]
 export function App() {
   const { path } = useLocation();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); if (m.theme && !themeForcedByUrl) setTheme(m.theme); }).catch(() => setMe(null));
+  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); setAvatar(m.avatar_url || null); if (m.theme && !themeForcedByUrl) setTheme(m.theme); }).catch(() => setMe(null));
   useEffect(() => { loadMe(); }, []);
+  useEffect(() => { const f = () => { loadMe(); navigate('/settings/security', true); }; window.addEventListener('pl:force2fa', f); return () => window.removeEventListener('pl:force2fa', f); }, []);
 
   const isPublic = PUBLIC.includes(path);
   const sharedMatch = match('/share/:domain', path);
@@ -26,6 +27,7 @@ export function App() {
     else if (me && me.email_verified === false && path !== '/activate') navigate('/activate', true);
     else if (!me && !isPublic && !sharedMatch && (path === '/' || path.startsWith('/sites') || path.startsWith('/settings') || path === '/activate' || /\/settings(\/|$)/.test(path)))
       navigate('/login?return_to=' + encodeURIComponent(path), true);
+    else if (me && me.must_enable_2fa && path !== '/settings/security' && path !== '/settings/team') navigate('/settings/security', true);
     else if (me && path === '/') navigate('/sites', true);
   }, [me, path]);
 
