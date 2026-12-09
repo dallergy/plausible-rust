@@ -28,3 +28,5 @@ The server's own reference is `rust/docs/app-api.md`, and that is the source of 
 Still needed from the server: `POST /api/sites/:d/integrations/gsc/authorize` returning `{redirect_url}`, per-step visitors for funnels, and the stats additions listed above.
 
 Filter suggestions: `GET /api/stats/:domain/suggestions/:name?q=` and `.../custom-prop-values/:key?q=` (CE shape `[{value,label}]`), with a breakdown fallback for older servers. The chart header links to `GET /:domain/export` (CE CSV zip) with the current period and filters.
+
+Saved segments: `GET/POST /api/:domain/segments`, `DELETE /api/:domain/segments/:id` (CE shapes; v2 filters in segment_data). Applied as `segment==<id>` in the v1 filters param. City and region filters from rows or suggestions use `visit:city_name` / `visit:region_name` so chips show names.

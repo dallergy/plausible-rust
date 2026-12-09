@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { share, sites as sitesApi, stats, type Metric, type Site, type StatsQuery } from '../lib/api';
+import { segments as segmentsApi, share, sites as sitesApi, stats, type Segment, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
 import { useInterval, useNarrow, useOutsideClose, useResource } from '../lib/hooks';
 import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, windowParam, windows, type Filter, type RangeKey } from '../lib/query';
 import { Chart, type Point } from '../components/Chart';
-import { Dialog, ErrorNote, Icon, Skeleton, TopBar } from '../components/ui';
+import { Dialog, ErrorNote, Field, Icon, Skeleton, TopBar, toast } from '../components/ui';
 import { Conversions } from './Conversions';
 
 interface MetricDef { key: Metric; label: string; fmt: (v: number) => string; lowerIsBetter?: boolean }
@@ -18,7 +18,7 @@ export const METRICS: MetricDef[] = [
   { key: 'visit_duration', label: 'Visit duration', fmt: fmtDuration },
 ];
 
-export interface DashCtx { domain: string; q: StatsQuery; range: RangeKey; addFilter: (f: Filter) => void; total: number; shared: boolean }
+export interface DashCtx { domain: string; q: StatsQuery; range: RangeKey; filters: Filter[]; canEdit: boolean; segments: Segment[]; refreshSegments: () => void; addFilter: (f: Filter, label?: string) => void; total: number; shared: boolean }
 
 export function Dashboard({ domain, initials, shared }: { domain: string; initials?: string; shared?: boolean }) {
   const { search } = useLocation();
@@ -41,7 +41,12 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
     Object.entries(patch).forEach(([k, v]) => (v == null ? p.delete(k) : p.set(k, v)));
     const s = p.toString(); navigate(location.pathname + (s ? '?' + s : ''), true);
   };
-  const addFilter = (f: Filter) => setParam({ f: filtersParam(filters.filter((x) => x.key !== f.key).concat([f])) });
+  // City and region rows carry ids; filter by name instead (the server accepts visit:city_name / visit:region_name) so chips read well.
+  const addFilter = (f: Filter, label?: string) => {
+    if (label && (f.key === 'visit:city' || f.key === 'visit:region')) f = { ...f, key: f.key + '_name', value: label };
+    const base = f.key.replace(/_name$/, '');
+    setParam({ f: filtersParam(filters.filter((x) => x.key.replace(/_name$/, '') !== base).concat([f])) });
+  };
   const removeFilter = (i: number) => { const fs = filters.filter((_, j) => j !== i); setParam({ f: fs.length ? filtersParam(fs) : null }); };
 
   const win = windows(range, tz, custom);
@@ -75,7 +80,9 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
 
   const m = METRICS.find((x) => x.key === metric)!;
   const total = Number(agg.data?.visitors?.value ?? 0);
-  const ctx: DashCtx = { domain, q, range, addFilter, total, shared: !!shared };
+  const segs = useResource(() => shared ? Promise.resolve([] as Segment[]) : segmentsApi.list(domain).catch(() => [] as Segment[]), [domain]);
+  const ctx: DashCtx = { domain, q, range, filters, canEdit: !!site.data && site.data.role !== 'viewer' && site.data.role !== 'billing', segments: segs.data || [], refreshSegments: segs.refresh, addFilter, total, shared: !!shared };
+  const segName = (id: string) => (segs.data || []).find((x) => String(x.id) === id)?.name || `#${id}`;
   const rangeTitle = range === 'custom' && custom ? `${fmtDate(custom[0], 'long')} – ${fmtDate(custom[1], 'long')}` : RANGES.find((r) => r.key === range)?.title;
   const [customOpen, setCustomOpen] = useState(false);
   const narrow = useNarrow();
@@ -93,7 +100,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
       <ErrorNote error={site.error} />
       <div class="row-flex dash-controls" style={{ position: 'relative' }}>
         <FilterMenu ctx={ctx} />
-        {filters.map((f, i) => <span class="chip" key={i}>{dimLabel(f.key)} {f.op === '==' ? 'is' : 'is not'} {f.key === 'visit:country' ? countryName(f.value) : f.value}
+        {filters.map((f, i) => <span class="chip" key={i}>{f.key === 'segment' ? <>Segment <strong style={{ fontWeight: 600 }}>{f.value.split('|').map(segName).join(', ')}</strong></> : <>{dimLabel(f.key)} {f.op === '==' ? 'is' : 'is not'} {f.key === 'visit:country' ? countryName(f.value) : f.value}</>}
           <button aria-label={`Remove filter ${dimLabel(f.key)}`} onClick={() => removeFilter(i)}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
         {filters.length > 1 && <button class="link-btn" style={{ color: 'var(--muted)' }} onClick={() => setParam({ f: null })}>Clear all</button>}
         <div class="spacer" />
@@ -188,15 +195,27 @@ function CustomRange({ initial, onClose, onApply }: { initial?: [string, string]
 function FilterMenu({ ctx }: { ctx: DashCtx }) {
   const [open, setOpen] = useState(false);
   const [dim, setDim] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   return <div ref={ref} style={{ position: 'relative' }}>
     <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Icon name="filter" size={15} />Filter</button>
     {open && <div class="pop" role="menu" style={{ top: 42, left: 0, width: 320, maxHeight: 420, overflowY: 'auto' }}>
+      {!ctx.shared && (ctx.segments.length > 0 || ctx.filters.some((f) => f.key !== 'segment')) && <>
+        <div class="muted" style={{ padding: '8px 10px 6px', fontSize: 12, fontWeight: 500 }}>Segments</div>
+        {ctx.segments.map((sg) => <div key={sg.id} class="menu-item" style={{ paddingRight: 4 }}>
+          <button role="menuitem" class="link-btn" style={{ flex: 1, textAlign: 'left', color: 'var(--ink)', fontWeight: 500, padding: '8px 0' }} onClick={() => { ctx.addFilter({ key: 'segment', op: '==', value: String(sg.id) }); setOpen(false); }}>{sg.name}</button>
+          <span class="muted" style={{ fontSize: 12 }}>{sg.type === 'site' ? 'Site' : 'Personal'}</span>
+          {(sg.type === 'personal' || ctx.canEdit) && <button class="btn btn-ghost btn-icon btn-sm" aria-label={`Delete segment ${sg.name}`} onClick={() => segmentsApi.remove(ctx.domain, sg.id).then(ctx.refreshSegments).catch((e) => toast((e as Error).message))}><Icon name="x" size={13} /></button>}
+        </div>)}
+        {ctx.filters.some((f) => f.key !== 'segment') && <button role="menuitem" class="menu-item" onClick={() => { setSaving(true); setOpen(false); }}><span style={{ fontWeight: 500, color: 'var(--accent-ink)' }}>Save current filters as a segment…</span></button>}
+        <div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
+      </>}
       <div class="muted" style={{ padding: '8px 10px 6px', fontSize: 12, fontWeight: 500 }}>Filter by</div>
       {DIMENSIONS.map((d) => <button key={d.key} role="menuitem" class="menu-item" onClick={() => { setDim(d.key); setOpen(false); }}><span style={{ fontWeight: 500 }}>{d.label}</span><span class="muted" style={{ fontSize: 12 }}>{d.hint}</span></button>)}
       <button role="menuitem" class="menu-item" onClick={() => { setDim('event:props:'); setOpen(false); }}><span style={{ fontWeight: 500 }}>Property</span><span class="muted" style={{ fontSize: 12 }}>Custom props</span></button>
     </div>}
     {dim != null && <FilterDialog ctx={ctx} dimension={dim} onClose={() => setDim(null)} />}
+    {saving && <SaveSegment ctx={ctx} onClose={() => setSaving(false)} />}
   </div>;
 }
 
@@ -221,7 +240,7 @@ function FilterDialog({ ctx, dimension, onClose }: { ctx: DashCtx; dimension: st
     }
   }, [key, term]);
   const options = (sugg.data || []).filter((o) => o.value !== '').slice(0, 8);
-  const apply = (v: string) => { if (!v || key.endsWith(':')) return; ctx.addFilter({ key, op, value: v }); onClose(); };
+  const apply = (v: string, label?: string) => { if (!v || key.endsWith(':')) return; ctx.addFilter({ key, op, value: v }, label); onClose(); };
   return <Dialog title={`Filter by ${dimension === 'event:props:' ? 'property' : dimLabel(dimension)}`} onClose={onClose}
     footer={<><button class="btn" onClick={onClose}>Cancel</button><button class="btn btn-primary" disabled={!value || key.endsWith(':')} onClick={() => apply(value)}>Apply filter</button></>}>
     <div class="dialog-body">
@@ -232,7 +251,7 @@ function FilterDialog({ ctx, dimension, onClose }: { ctx: DashCtx; dimension: st
         <input class="input" autoFocus placeholder={dimension === 'visit:country' ? 'Country code, like DE' : 'Value'} value={value} onInput={(e) => setValue((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') apply(value); }} />
       </div>
       {options.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {options.map((o) => <button key={o.value} class="menu-item" onClick={() => apply(o.value)}><span>{o.label || o.value}</span><span class="muted" style={{ fontSize: 12 }}>{dimension === 'visit:country' ? o.value : ''}</span></button>)}
+        {options.map((o) => <button key={o.value} class="menu-item" onClick={() => apply(o.value, o.label)}><span>{o.label || o.value}</span><span class="muted" style={{ fontSize: 12 }}>{dimension === 'visit:country' ? o.value : ''}</span></button>)}
       </div>}
     </div>
   </Dialog>;
@@ -272,7 +291,7 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {rows.map((r, i) => {
           const raw = String(r[propName(property)] ?? ''); const v = Number(r.visitors) || 0;
-          return <button key={i} class="bar-row" title={`Filter by ${rowName(property, r)}`} onClick={() => ctx.addFilter({ key: property, op: '==', value: raw })}>
+          return <button key={i} class="bar-row" title={`Filter by ${rowName(property, r)}`} onClick={() => ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r))}>
             <span class="fill" style={{ width: (v / max) * 100 + '%' }} />
             {isCountry && <span class="cc">{raw}</span>}
             <span class="name">{rowName(property, r) || '(none)'}</span>
@@ -324,7 +343,7 @@ function DetailDialog({ ctx, property, title, col, onClose }: { ctx: DashCtx; pr
             style={{ width: 120, border: 0, background: 'transparent', textAlign: 'right', font: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit', padding: 0, color: sort[0] === c[0] ? 'var(--ink)' : 'var(--muted)' }}>{c[1]} {sort[0] === c[0] ? (sort[1] < 0 ? '↓' : '↑') : ''}</button>)}
         </div>
         {data.loading && !rows.length ? <Skeleton rows={8} /> : shown.length === 0 ? <div class="empty">{q ? 'No rows match that search.' : 'No data yet'}</div> :
-          shown.map((r, i) => <button key={i} class="bar-row" style={{ height: 40 }} onClick={() => { ctx.addFilter({ key: property, op: '==', value: String(r[propName(property)] ?? '') }); onClose(); }}>
+          shown.map((r, i) => <button key={i} class="bar-row" style={{ height: 40 }} onClick={() => { ctx.addFilter({ key: property, op: '==', value: String(r[propName(property)] ?? '') }, rowName(property, r)); onClose(); }}>
             <span class="fill" style={{ width: ((Number(r.visitors) || 0) / max) * 40 + '%' }} />
             <span class="name">{rowName(property, r) || '(none)'}</span>
             {cols.map((c) => <span key={c[0]} class="num" style={{ width: 120, textAlign: 'right', color: 'var(--ink2)' }}>{r[c[0]] == null ? '—' : c[2](Number(r[c[0]]))}</span>)}
@@ -367,3 +386,31 @@ function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onComp
 }
 
 function qsOf(p: Record<string, string | undefined>) { const u = new URLSearchParams(); Object.entries(p).forEach(([k, v]) => { if (v) u.set(k, v); }); const t = u.toString(); return t ? '?' + t : ''; }
+
+/** CE stores segments with v2 filters: [operator, dimension, clauses]. */
+function toV2(f: Filter): unknown[] { return [f.op === '==' ? 'is' : 'is_not', f.key, f.value.split('|')]; }
+
+function SaveSegment({ ctx, onClose }: { ctx: DashCtx; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [type, setType] = useState<'personal' | 'site'>('personal');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fs = ctx.filters.filter((f) => f.key !== 'segment');
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const sg = await segmentsApi.create(ctx.domain, { name: name.trim(), type, segment_data: { filters: fs.map(toV2), labels: {} } });
+      ctx.refreshSegments(); toast(`Segment "${sg.name}" saved`); onClose();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return <Dialog title="Save as segment" onClose={onClose}
+    footer={<><button class="btn" onClick={onClose}>Cancel</button><button class="btn btn-primary" disabled={!name.trim() || busy} onClick={save}>{busy ? 'Saving…' : 'Save segment'}</button></>}>
+    <div class="dialog-body">
+      <p class="muted" style={{ margin: 0 }}>{fs.map((f) => `${dimLabel(f.key)} ${f.op === '==' ? 'is' : 'is not'} ${f.value}`).join(' and ')}</p>
+      <Field label="Name" error={err}><input class="input" autoFocus value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && name.trim()) save(); }} placeholder="Paying customers" /></Field>
+      <Field label="Who can use it" hint={ctx.canEdit ? 'Site segments are shared with everyone who can see this site.' : 'Only editors and owners can save site segments.'}>
+        <select class="select" value={type} onChange={(e) => setType((e.target as HTMLSelectElement).value as 'site')}><option value="personal">Only me</option>{ctx.canEdit && <option value="site">Everyone on this site</option>}</select>
+      </Field>
+    </div>
+  </Dialog>;
+}

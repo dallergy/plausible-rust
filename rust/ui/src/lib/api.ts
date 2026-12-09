@@ -175,6 +175,15 @@ export const teams = {
 export type Metric = 'visitors' | 'visits' | 'pageviews' | 'views_per_visit' | 'bounce_rate' | 'visit_duration' | 'events' | 'conversion_rate' | 'time_on_page' | 'scroll_depth';
 export interface StatsQuery { site_id: string; period: string; date?: string; filters?: string; with_imported?: boolean; auth?: string }
 type Agg = Record<string, { value: number; change?: number | null }>;
+/* ---------- Saved segments (CE internal API) ---------- */
+export type V2Filter = [string, string, (string | number)[]] | unknown[];
+export interface Segment { id: number; name: string; type: 'personal' | 'site'; segment_data: { filters: V2Filter[]; labels?: Record<string, string> }; owner_id?: number | null; owner_name?: string | null; inserted_at?: string; updated_at?: string }
+export const segments = {
+  list: (d: string) => get<Segment[]>(`/api/${enc(d)}/segments`),
+  create: (d: string, b: Pick<Segment, 'name' | 'type' | 'segment_data'>) => post<Segment>(`/api/${enc(d)}/segments`, b),
+  remove: (d: string, id: number) => del(`/api/${enc(d)}/segments/${id}`),
+};
+
 export const stats = {
   aggregate: (q: StatsQuery, metrics: Metric[], compare = true) =>
     get<{ results: Agg }>('/api/v1/stats/aggregate' + qs({ ...q, metrics: metrics.join(','), compare: compare ? 'previous_period' : undefined })).then((r) => r.results),

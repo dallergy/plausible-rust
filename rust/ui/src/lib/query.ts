@@ -70,7 +70,7 @@ export const DIMENSIONS: { key: string; label: string; hint: string }[] = [
   { key: 'event:goal', label: 'Goal', hint: 'Completed a goal' },
   { key: 'event:hostname', label: 'Hostname', hint: 'For multi-domain sites' },
 ];
-export const dimLabel = (key: string) => key.startsWith('event:props:') ? key.slice(12) : DIMENSIONS.find((d) => d.key === key)?.label ?? key;
+export const dimLabel = (key: string): string => key.startsWith('event:props:') ? key.slice(12) : DIMENSIONS.find((d) => d.key === key)?.label ?? (key.endsWith('_name') ? dimLabel(key.slice(0, -5)) : key);
 export const filtersParam = (fs: Filter[]) => fs.map((f) => `${f.key}${f.op}${f.value.replace(/;/g, '\;')}`).join(';');
 export function parseFilters(s: string | null): Filter[] {
   if (!s) return [];
