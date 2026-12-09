@@ -7,7 +7,8 @@
 # Optional env: BASE_URL, MAXMIND_LICENSE_KEY, MAXMIND_EDITION (GeoLite2-City),
 #               SITES ("a.com:Asia/Kolkata,b.org"), ADMIN_API_KEY (Stats API key, 32+ chars),
 #               APP_NAME (plausible-rs), IMAGE (ghcr.io/dallergy/plausible-rust),
-#               BUNNY_REGION (auto: first of IN, SG, DE), VOLUME_GB (10)
+#               BUNNY_REGION (auto: first of IN, SG, DE), VOLUME_GB (10),
+#               BUNNY_CREATE_APP (true to create the app when none runs our image)
 set -euo pipefail
 
 API=https://api.bunny.net/mc
@@ -50,15 +51,40 @@ if [[ -z $APP_REGISTRY || -z $DOCKERHUB_REGISTRY ]]; then
   exit 1
 fi
 
-app_id=$(api GET /apps | jq -r --arg n "$APP_NAME" '[(.items // .)[] | select(.name == $n)][0].id // empty')
-
+# Find the app to update: by name, or else the app (whatever its name, e.g. one made in the
+# Bunny dashboard) that has a container running our image.
+apps=$(api GET /apps)
+echo "Apps on this account:"
+jq -c '[(.items // .)[] | {name, id}]' <<<"$apps"
+app_id=$(jq -r --arg n "$APP_NAME" '[(.items // .)[] | select(.name == $n)][0].id // empty' <<<"$apps")
+container_id=""
+find_container() { # app id -> id of the container running $img_name
+  api GET "/apps/$1" | jq -r --arg img "$img_name" \
+    '[(.containerTemplates // [])[] | select((.imageName // "") == $img or ((.image // "") | contains("/" + $img)))][0].id // empty'
+}
 if [[ -n $app_id ]]; then
-  echo "Updating $APP_NAME ($app_id) to $IMAGE:$IMAGE_TAG"
-  container_id=$(api GET "/apps/$app_id" | jq -r '[.containerTemplates[] | select(.name == "plausible")][0].id')
+  container_id=$(find_container "$app_id")
+else
+  for id in $(jq -r '(.items // .)[].id' <<<"$apps"); do
+    c=$(find_container "$id")
+    if [[ -n $c ]]; then app_id=$id; container_id=$c; break; fi
+  done
+fi
+
+if [[ -n $app_id && -n $container_id ]]; then
+  echo "Updating app $app_id, container $container_id to $IMAGE:$IMAGE_TAG"
   api PATCH "/apps/$app_id/containers/$container_id" \
-    "$(jq -nc --arg id "$container_id" --arg tag "$IMAGE_TAG" '{id: $id, imageTag: $tag}')" >/dev/null
+    "$(jq -nc --arg tag "$IMAGE_TAG" '{imageTag: $tag}')" >/dev/null
   echo "Updated."
   exit 0
+fi
+if [[ -n $app_id ]]; then
+  echo "App $APP_NAME ($app_id) has no container running $img_name; not changing it." >&2
+  exit 1
+fi
+if [[ ${BUNNY_CREATE_APP:-false} != true ]]; then
+  echo "No app runs $IMAGE. Set BUNNY_CREATE_APP=true (repo variable) to create $APP_NAME." >&2
+  exit 1
 fi
 
 if [[ -z ${BUNNY_REGION:-} ]]; then
@@ -104,7 +130,6 @@ body=$(jq -nc \
     {
       name: "plausible",
       imageRegistryId: $ar, imageNamespace: $ns, imageName: $img, imageTag: $tag,
-      imagePullPolicy: "always",
       environmentVariables: [
         {name: "DATABASE_URL", value: ("postgres://plausible:" + ($pgpw | @uri) + "@127.0.0.1:5432/plausible")},
         {name: "SECRET_KEY_BASE", value: $skb},

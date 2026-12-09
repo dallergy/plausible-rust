@@ -66,6 +66,7 @@ jobs:
       BASE_URL: ${{ vars.PLAUSIBLE_BASE_URL }}
       MAXMIND_LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}
       MAXMIND_EDITION: ${{ vars.MAXMIND_EDITION }}
+      BUNNY_CREATE_APP: ${{ vars.BUNNY_CREATE_APP }}
       IMAGE: ghcr.io/${{ github.repository }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
