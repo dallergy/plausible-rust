@@ -58,6 +58,7 @@ fn now_utc() -> PrimitiveDateTime {
 impl Ingestor {
     fn note_places(&self, loc: &crate::geo::Location) {
         let places = [
+            (loc.country_code.clone(), &loc.country_name),
             (loc.subdivision1_code.clone(), &loc.region_name),
             (loc.city_geoname_id.to_string(), &loc.city_name),
         ];

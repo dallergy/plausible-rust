@@ -11,7 +11,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use time::{Date, Duration, PrimitiveDateTime, Weekday};
 
 use crate::period::DateRange;
-use crate::query::{blank_label, property, Column, Filter, Goal, GoalKind, Metric, Query};
+use crate::query::{blank_label, property, Column, Filter, Goal, GoalKind, Metric, Query, Tree};
 use crate::QueryError;
 
 type Qb<'a> = QueryBuilder<'a, Postgres>;
@@ -76,6 +76,12 @@ fn dim_column(d: &Dim) -> Result<Option<Column>, QueryError> {
 
 /// `(first, last)` as SQL expressions yielding naive UTC timestamps.
 fn push_first(qb: &mut Qb<'_>, q: &Query) {
+    if let Some((first, _)) = q.utc_bounds {
+        qb.push("(");
+        qb.push_bind(first);
+        qb.push("::timestamp)");
+        return;
+    }
     match q.realtime_minutes {
         Some(m) => {
             qb.push("((now() AT TIME ZONE 'UTC') - make_interval(mins => ");
@@ -94,6 +100,12 @@ fn push_first(qb: &mut Qb<'_>, q: &Query) {
 
 /// Exclusive upper bound.
 fn push_end(qb: &mut Qb<'_>, q: &Query) {
+    if let Some((_, last)) = q.utc_bounds {
+        qb.push("(");
+        qb.push_bind(last);
+        qb.push("::timestamp + interval '1 second')");
+        return;
+    }
     match q.realtime_minutes {
         Some(_) => {
             qb.push("((now() AT TIME ZONE 'UTC') + interval '1 second')");
@@ -198,6 +210,10 @@ fn has_goal_filter(q: &Query) -> bool {
 fn column_sql(c: &Column) -> String {
     match c {
         Column::Event("city_geoname_id") => "city_geoname_id::text".into(),
+        // `visit:*_name` (CE's Location names); `location_names` holds names seen at ingest.
+        Column::Event("country_name") => "coalesce((SELECT ln.name FROM location_names ln WHERE ln.code = country_code), country_code)".into(),
+        Column::Event("region_name") => "coalesce((SELECT ln.name FROM location_names ln WHERE ln.code = subdivision1_code), subdivision1_code)".into(),
+        Column::Event("city_name") => "coalesce((SELECT ln.name FROM location_names ln WHERE ln.code = city_geoname_id::text), '')".into(),
         Column::Event(c) | Column::SessionOnly(c) => (*c).into(),
         Column::Prop(_) | Column::Goal => unreachable!("handled separately"),
     }
@@ -216,12 +232,80 @@ fn push_value_expr(qb: &mut Qb<'_>, c: &Column) {
     }
 }
 
-fn push_filter(qb: &mut Qb<'_>, q: &Query, f: &Filter) {
-    qb.push(if f.negate {
-        " AND NOT coalesce(("
+/// Which table a filter is rendered against.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum On {
+    Events,
+    Sessions,
+}
+
+/// ` AND <filter>`.
+fn push_filter(qb: &mut Qb<'_>, q: &Query, f: &Filter, on: On) {
+    qb.push(" AND ");
+    push_filter_expr(qb, q, f, on);
+}
+
+/// A filter as a boolean SQL expression on `on`. Leaves whose column lives only on the other
+/// table become `session_id IN (...)` subqueries; `has_done` always looks at events.
+fn push_filter_expr(qb: &mut Qb<'_>, q: &Query, f: &Filter, on: On) {
+    if f.negate {
+        qb.push("NOT coalesce((");
     } else {
-        " AND ("
-    });
+        qb.push("(");
+    }
+    match f.tree.as_deref() {
+        Some(Tree::And(fs) | Tree::Or(fs)) => {
+            let sep = if matches!(f.tree.as_deref(), Some(Tree::Or(_))) {
+                " OR "
+            } else {
+                " AND "
+            };
+            for (i, c) in fs.iter().enumerate() {
+                if i > 0 {
+                    qb.push(sep);
+                }
+                push_filter_expr(qb, q, c, on);
+            }
+        }
+        Some(Tree::HasDone(fs)) => {
+            qb.push("session_id IN (SELECT session_id FROM events WHERE site_id = ");
+            qb.push_bind(q.site_id);
+            push_event_bounds(qb, q);
+            for c in fs {
+                push_filter(qb, q, c, On::Events);
+            }
+            qb.push(")");
+        }
+        None => {
+            let elsewhere = match on {
+                On::Events => matches!(f.column, Column::SessionOnly(_)),
+                On::Sessions => f.column.is_event_only(),
+            };
+            if elsewhere {
+                let (table, other) = match on {
+                    On::Events => ("sessions", On::Sessions),
+                    On::Sessions => ("events", On::Events),
+                };
+                qb.push(format!(
+                    "session_id IN (SELECT session_id FROM {table} WHERE site_id = "
+                ));
+                qb.push_bind(q.site_id);
+                match other {
+                    On::Events => push_event_bounds(qb, q),
+                    On::Sessions => push_session_bounds(qb, q),
+                }
+                qb.push(" AND ");
+                push_leaf(qb, q, f);
+                qb.push(")");
+            } else {
+                push_leaf(qb, q, f);
+            }
+        }
+    }
+    qb.push(if f.negate { "), false)" } else { ")" });
+}
+
+fn push_leaf(qb: &mut Qb<'_>, q: &Query, f: &Filter) {
     if f.column == Column::Goal {
         let goals: Vec<&Goal> = q
             .goals
@@ -239,8 +323,19 @@ fn push_filter(qb: &mut Qb<'_>, q: &Query, f: &Filter) {
         }
     } else if let Some(re) = &f.regex {
         push_value_expr(qb, &f.column);
-        qb.push(" ~ ");
+        qb.push(if f.ci { " ~* " } else { " ~ " });
         qb.push_bind(re.clone());
+    } else if f.ci {
+        qb.push("lower(");
+        push_value_expr(qb, &f.column);
+        qb.push(") = ANY(");
+        qb.push_bind(
+            f.values
+                .iter()
+                .map(|v| v.to_lowercase())
+                .collect::<Vec<_>>(),
+        );
+        qb.push(")");
     } else {
         push_value_expr(qb, &f.column);
         qb.push(" = ANY(");
@@ -254,7 +349,6 @@ fn push_filter(qb: &mut Qb<'_>, q: &Query, f: &Filter) {
             }
         }
     }
-    qb.push(if f.negate { "), false)" } else { ")" });
 }
 
 /// `FROM events WHERE ...`; session-only filters go through a sessions subquery.
@@ -268,16 +362,16 @@ fn push_events_where(qb: &mut Qb<'_>, q: &Query, include_engagement: bool) {
     let (session_only, event): (Vec<&Filter>, Vec<&Filter>) = q
         .filters
         .iter()
-        .partition(|f| matches!(f.column, Column::SessionOnly(_)));
+        .partition(|f| f.tree.is_none() && matches!(f.column, Column::SessionOnly(_)));
     for f in event {
-        push_filter(qb, q, f);
+        push_filter(qb, q, f, On::Events);
     }
     if !session_only.is_empty() {
         qb.push(" AND session_id IN (SELECT session_id FROM sessions WHERE site_id = ");
         qb.push_bind(q.site_id);
         push_session_bounds(qb, q);
         for f in session_only {
-            push_filter(qb, q, f);
+            push_filter(qb, q, f, On::Sessions);
         }
         qb.push(")");
     }
@@ -288,17 +382,19 @@ fn push_sessions_where(qb: &mut Qb<'_>, q: &Query) {
     qb.push(" WHERE site_id = ");
     qb.push_bind(q.site_id);
     push_session_bounds(qb, q);
-    let (event_only, session): (Vec<&Filter>, Vec<&Filter>) =
-        q.filters.iter().partition(|f| f.column.is_event_only());
+    let (event_only, session): (Vec<&Filter>, Vec<&Filter>) = q
+        .filters
+        .iter()
+        .partition(|f| f.tree.is_none() && f.column.is_event_only());
     for f in session {
-        push_filter(qb, q, f);
+        push_filter(qb, q, f, On::Sessions);
     }
     if !event_only.is_empty() {
         qb.push(" AND session_id IN (SELECT session_id FROM events WHERE site_id = ");
         qb.push_bind(q.site_id);
         push_event_bounds(qb, q);
         for f in event_only {
-            push_filter(qb, q, f);
+            push_filter(qb, q, f, On::Events);
         }
         qb.push(")");
     }
@@ -437,7 +533,13 @@ fn metric_split(q: &Query, dims: &[Dim], base: &[Metric]) -> Result<Split, Query
             cols.iter().any(|c| column_part(c) == Part::Session),
         )
     };
-    let (f_event, f_session) = parts(q.filters.iter().map(|f| f.column.clone()).collect());
+    let (f_event, f_session) = parts(
+        q.filters
+            .iter()
+            .flat_map(|f| f.leaves(false))
+            .map(|f| f.column.clone())
+            .collect(),
+    );
     let mut dim_cols = vec![];
     for d in dims {
         if let Some(c) = dim_column(d)? {
@@ -496,7 +598,7 @@ fn push_native_comp(qb: &mut Qb<'_>, q: &Query, table: Table, comp: &str) {
     let page_filters: Vec<Filter> = q
         .filters
         .iter()
-        .filter(|f| f.column == Column::Event("pathname"))
+        .filter(|f| f.tree.is_none() && f.column == Column::Event("pathname"))
         .map(|f| Filter {
             column: Column::SessionOnly("entry_page"),
             ..f.clone()
@@ -507,7 +609,7 @@ fn push_native_comp(qb: &mut Qb<'_>, q: &Query, table: Table, comp: &str) {
     let entry_cond = |qb: &mut Qb<'_>| {
         qb.push("true");
         for f in &page_filters {
-            push_filter(qb, q, f);
+            push_filter(qb, q, f, On::Sessions);
         }
     };
     let sql = match (table, comp) {
@@ -679,7 +781,11 @@ fn goal_import_table(g: &Goal) -> Option<&'static str> {
 }
 
 fn import_plan(q: &Query, dims: &[Dim]) -> Option<ImportPlan> {
-    if !q.include_imported || q.realtime_minutes.is_some() {
+    if !q.include_imported || q.realtime_minutes.is_some() || q.utc_bounds.is_some() {
+        return None;
+    }
+    // Logical trees, behavioral and case-insensitive filters have no imported equivalent here.
+    if q.filters.iter().any(|f| f.tree.is_some() || f.ci) {
         return None;
     }
     if dims
@@ -977,12 +1083,25 @@ fn push_final_metric(qb: &mut Qb<'_>, m: Metric, part: usize, imported: bool) {
 }
 
 /// Ordering and pagination for `run`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Page {
+    /// v1: order by this metric descending, then dimensions ascending.
     pub order: Option<Metric>,
     pub limit: i64,
     pub offset: i64,
+    /// v2 `order_by`; when set it replaces `order`. `true` = descending.
+    pub order_by: Vec<(OrderKey, bool)>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderKey {
+    Metric(Metric),
+    /// Index into the dimensions.
+    Dim(usize),
+}
+
+/// Key under which `run` reports the row count before pagination, in each row's metrics.
+pub const TOTAL_ROWS: &str = "_total_rows";
 
 /// Base metrics (no special metrics) for the dimensions, in one SQL statement, with
 /// imported data added when the query includes it and the imported schema supports it.
@@ -1045,6 +1164,9 @@ async fn run_base(
             push_final_metric(&mut qb, *m, i, plan.is_some());
         }
     }
+    if page.is_some() {
+        qb.push(format!("count(*) OVER () AS {TOTAL_ROWS}, "));
+    }
     qb.push("1 AS _one FROM p0");
     for i in 1..parts.len() {
         // Event dimensions drive the rows (pages without pageviews don't show up for their
@@ -1063,14 +1185,32 @@ async fn run_base(
             qb.push(format!(" FULL JOIN imp USING ({})", dcols.join(", ")));
         }
     }
-    if let Some(p) = page {
-        let order = p
-            .order
-            .filter(|m| all_metrics.contains(m))
-            .or_else(|| all_metrics.first().copied());
+    if let Some(p) = &page {
         qb.push(" ORDER BY ");
-        if let Some(m) = order {
-            qb.push(format!("{} DESC NULLS LAST, ", m.name()));
+        if p.order_by.is_empty() {
+            let order = p
+                .order
+                .filter(|m| all_metrics.contains(m))
+                .or_else(|| all_metrics.first().copied());
+            if let Some(m) = order {
+                qb.push(format!("{} DESC NULLS LAST, ", m.name()));
+            }
+        }
+        for (k, desc) in &p.order_by {
+            let dir = if *desc {
+                "DESC NULLS LAST"
+            } else {
+                "ASC NULLS FIRST"
+            };
+            match k {
+                OrderKey::Metric(m) if all_metrics.contains(m) => {
+                    qb.push(format!("{} {dir}, ", m.name()));
+                }
+                OrderKey::Dim(i) if *i < dcols.len() => {
+                    qb.push(format!("d{i} {dir}, "));
+                }
+                _ => {}
+            }
         }
         qb.push(if dcols.is_empty() {
             "1".to_string()
@@ -1116,6 +1256,9 @@ async fn run_base(
                         .unwrap_or(0)),
                 };
                 metrics.insert(m.name(), v);
+            }
+            if let Ok(t) = row.try_get::<i64, _>(TOTAL_ROWS) {
+                metrics.insert(TOTAL_ROWS, json!(t));
             }
             ResultRow { dims, metrics }
         })
@@ -1246,16 +1389,29 @@ pub async fn run(
     let special = |m: &Metric| {
         matches!(
             m,
-            Metric::ConversionRate | Metric::Percentage | Metric::ScrollDepth
+            Metric::ConversionRate
+                | Metric::GroupConversionRate
+                | Metric::Percentage
+                | Metric::ScrollDepth
         )
     };
     let mut base: Vec<Metric> = metrics.iter().copied().filter(|m| !special(m)).collect();
-    let needs_visitors = metrics
-        .iter()
-        .any(|m| matches!(m, Metric::ConversionRate | Metric::Percentage));
+    let needs_visitors = metrics.iter().any(|m| {
+        matches!(
+            m,
+            Metric::ConversionRate | Metric::GroupConversionRate | Metric::Percentage
+        )
+    });
     if (needs_visitors || base.is_empty()) && !base.contains(&Metric::Visitors) {
         base.push(Metric::Visitors);
     }
+    let rust_order = page.as_ref().is_some_and(|p| {
+        p.order_by.iter().any(
+            |(k, _)| matches!(k, OrderKey::Metric(m) if special(m) || *m == Metric::TimeOnPage),
+        )
+    });
+    let rust_page = if rust_order { page.clone() } else { None };
+    let page = if rust_order { None } else { page };
     let page = page.map(|mut p| {
         if p.order
             .is_none_or(|m| special(&m) || m == Metric::TimeOnPage)
@@ -1269,29 +1425,26 @@ pub async fn run(
         p
     });
     let mut rows = run_base(pool, q, dims, &base, page).await?;
+    let totals_q = without_goal_and_props(q);
     if metrics.contains(&Metric::ConversionRate) {
-        let grouped_by_goal_or_prop = dims.iter().any(
-            |d| matches!(d, Dim::Prop(p) if p == "event:goal" || p.starts_with("event:props:")),
-        );
-        let totals_q = without_goal_and_props(q);
-        if dims.is_empty() || grouped_by_goal_or_prop {
-            let total = visitors_by(pool, &totals_q, &[])
-                .await?
-                .into_values()
-                .next()
-                .unwrap_or(0);
-            for r in &mut rows {
-                let v = r.metrics["visitors"].as_i64().unwrap_or(0);
-                r.metrics.insert("conversion_rate", rate(v, total));
-            }
-        } else {
-            // group_conversion_rate
-            let totals = visitors_by(pool, &totals_q, dims).await?;
-            for r in &mut rows {
-                let v = r.metrics["visitors"].as_i64().unwrap_or(0);
-                let t = totals.get(&r.dims).copied().unwrap_or(0);
-                r.metrics.insert("conversion_rate", rate(v, t));
-            }
+        // SpecialMetrics :conversion_rate: over all visitors without goal/props filters.
+        let total = visitors_by(pool, &totals_q, &[])
+            .await?
+            .into_values()
+            .next()
+            .unwrap_or(0);
+        for r in &mut rows {
+            let v = r.metrics["visitors"].as_i64().unwrap_or(0);
+            r.metrics.insert("conversion_rate", rate(v, total));
+        }
+    }
+    if metrics.contains(&Metric::GroupConversionRate) {
+        // :group_conversion_rate: over visitors with the same dimension values.
+        let totals = visitors_by(pool, &totals_q, dims).await?;
+        for r in &mut rows {
+            let v = r.metrics["visitors"].as_i64().unwrap_or(0);
+            let t = totals.get(&r.dims).copied().unwrap_or(0);
+            r.metrics.insert("group_conversion_rate", rate(v, t));
         }
     }
     if metrics.contains(&Metric::Percentage) {
@@ -1319,6 +1472,18 @@ pub async fn run(
             );
         }
     }
+    if let Some(p) = rust_page {
+        sort_rows(&mut rows, &p.order_by);
+        let total = rows.len() as i64;
+        rows = rows
+            .into_iter()
+            .skip(p.offset.max(0) as usize)
+            .take(p.limit.max(0) as usize)
+            .collect();
+        for r in &mut rows {
+            r.metrics.insert(TOTAL_ROWS, json!(total));
+        }
+    }
     if dims.is_empty() && rows.is_empty() {
         rows.push(ResultRow::default());
     }
@@ -1330,9 +1495,62 @@ pub async fn run(
     Ok(rows)
 }
 
+fn sort_rows(rows: &mut [ResultRow], order_by: &[(OrderKey, bool)]) {
+    use std::cmp::Ordering;
+    let num = |v: Option<&Value>| v.and_then(Value::as_f64);
+    rows.sort_by(|a, b| {
+        for (k, desc) in order_by {
+            let o = match k {
+                OrderKey::Metric(m) => {
+                    match (num(a.metrics.get(m.name())), num(b.metrics.get(m.name()))) {
+                        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+                        // NULLS LAST for descending, first for ascending.
+                        (None, Some(_)) => Ordering::Less,
+                        (Some(_), None) => Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    }
+                }
+                OrderKey::Dim(i) => a.dims.get(*i).cmp(&b.dims.get(*i)),
+            };
+            let o = if *desc { o.reverse() } else { o };
+            if o != Ordering::Equal {
+                return o;
+            }
+        }
+        a.dims.cmp(&b.dims)
+    });
+}
+
+/// `Breakdown.maybe_remap_to_group_conversion_rate/2` and `Timeseries`: in v1, a
+/// `conversion_rate` per dimension (other than goal or custom props) is the group rate.
+fn legacy_metrics(metrics: &[Metric], dims: &[Dim]) -> Vec<Metric> {
+    let group = !dims.is_empty()
+        && !dims.iter().any(
+            |d| matches!(d, Dim::Prop(p) if p == "event:goal" || p.starts_with("event:props:")),
+        );
+    metrics
+        .iter()
+        .map(|m| match m {
+            Metric::ConversionRate if group => Metric::GroupConversionRate,
+            m => *m,
+        })
+        .collect()
+}
+
+/// Back to v1 keys after `legacy_metrics`.
+fn legacy_rows(rows: &mut [ResultRow]) {
+    for r in rows {
+        if let Some(v) = r.metrics.remove("group_conversion_rate") {
+            r.metrics.insert("conversion_rate", v);
+        }
+    }
+}
+
 fn zero(m: Metric) -> Value {
     match m {
-        Metric::ViewsPerVisit | Metric::ConversionRate => json!(0.0),
+        Metric::ViewsPerVisit | Metric::ConversionRate | Metric::GroupConversionRate => {
+            json!(0.0)
+        }
         Metric::TimeOnPage | Metric::ScrollDepth | Metric::Percentage => Value::Null,
         _ => json!(0),
     }
@@ -1365,10 +1583,12 @@ pub async fn aggregate(pool: &PgPool, q: &Query, metrics: &[Metric]) -> sqlx::Re
 /// `Compare.calculate_change/3`.
 pub fn change(m: Metric, old: &Value, new: &Value) -> Value {
     match m {
-        Metric::ConversionRate => match (old.as_f64(), new.as_f64()) {
-            (Some(o), Some(n)) => json!(((n - o) * 10.0).round() / 10.0),
-            _ => Value::Null,
-        },
+        Metric::ConversionRate | Metric::GroupConversionRate => {
+            match (old.as_f64(), new.as_f64()) {
+                (Some(o), Some(n)) => json!(((n - o) * 10.0).round() / 10.0),
+                _ => Value::Null,
+            }
+        }
         Metric::BounceRate => match (old.as_i64(), new.as_i64()) {
             (Some(o), Some(n)) if o > 0 => json!(n - o),
             _ => Value::Null,
@@ -1501,7 +1721,9 @@ pub async fn timeseries(
         Some(m) => Some((now_in(pool, &q.timezone).await.map_err(db_err)?, m)),
         None => None,
     };
-    let rows = run(pool, q, &[Dim::Time(interval)], metrics, None).await?;
+    let dims = [Dim::Time(interval)];
+    let mut rows = run(pool, q, &dims, &legacy_metrics(metrics, &dims), None).await?;
+    legacy_rows(&mut rows);
     let mut by: HashMap<String, ResultRow> =
         rows.into_iter().map(|r| (r.dims[0].clone(), r)).collect();
     let out = buckets(q.range, interval, realtime)
@@ -1543,12 +1765,12 @@ fn v1_dimension_filter(prop: &str) -> Option<Filter> {
         }
         _ => return None,
     };
-    Some(Filter {
-        column: property(prop).ok()?.0,
-        negate: true,
-        values: values.into_iter().map(String::from).collect(),
-        regex: None,
-    })
+    Some(Filter::leaf(
+        property(prop).ok()?.0,
+        true,
+        values.into_iter().map(String::from).collect(),
+        None,
+    ))
 }
 
 /// Result key of a dimension (`Legacy.Breakdown.result_key/1`).
@@ -1575,18 +1797,20 @@ pub async fn breakdown(
     }
     let props = v1_dims(prop);
     let dims: Vec<Dim> = props.iter().cloned().map(Dim::Prop).collect();
-    let rows = run(
+    let mut rows = run(
         pool,
         &q,
         &dims,
-        metrics,
+        &legacy_metrics(metrics, &dims),
         Some(Page {
             order: metrics.first().copied(),
             limit,
             offset: (page - 1) * limit,
+            order_by: vec![],
         }),
     )
     .await?;
+    legacy_rows(&mut rows);
     let goals = matching_goals(&q);
     let out = rows
         .into_iter()
@@ -1807,4 +2031,31 @@ mod tests {
         assert_eq!(rt[0], "2026-03-04 09:36:00");
         assert_eq!(rt[29], "2026-03-04 10:05:00");
     }
+}
+
+/// `Query.get_skip_imported_reason/1`'s query-shape part: `None` when imported data can be
+/// merged into this query, otherwise `unsupported_interval` or `unsupported_query`.
+pub fn imports_skip_reason(q: &Query, dims: &[Dim]) -> Option<&'static str> {
+    if dims
+        .iter()
+        .any(|d| matches!(d, Dim::Time(Interval::Hour | Interval::Minute)))
+    {
+        return Some("unsupported_interval");
+    }
+    let mut q = q.clone();
+    q.include_imported = true;
+    if import_plan(&q, dims).is_none() {
+        return Some("unsupported_query");
+    }
+    None
+}
+
+/// Display name for an `event:goal` dimension value (a 1-based index into the goals that the
+/// top-level goal filters match).
+pub fn goal_label(q: &Query, idx: &str) -> String {
+    idx.parse::<usize>()
+        .ok()
+        .and_then(|i| matching_goals(q).get(i.wrapping_sub(1)).copied())
+        .map(|g| g.display_name.clone())
+        .unwrap_or_default()
 }

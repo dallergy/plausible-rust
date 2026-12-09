@@ -16,6 +16,7 @@ pub struct Location {
     pub subdivision2_code: String,
     pub city_geoname_id: i32,
     /// English names from the database, stored in `location_names` for region/city labels.
+    pub country_name: String,
     pub region_name: String,
     pub city_name: String,
 }
@@ -79,6 +80,12 @@ impl Geo {
         let reader = self.reader.read().unwrap().clone()?;
         let res = reader.lookup(ip).ok()?;
         let rec: Record = res.decode().ok()??;
+        let en = |n: &Option<Names>| n.as_ref().and_then(|n| n.en).unwrap_or("").to_string();
+        let country_name = rec
+            .country
+            .as_ref()
+            .map(|c| en(&c.names))
+            .unwrap_or_default();
         let country = rec
             .country
             .and_then(|c| c.iso_code)
@@ -91,8 +98,8 @@ impl Geo {
                 .map(|code| format!("{country}-{code}"))
                 .unwrap_or_default()
         };
-        let en = |n: &Option<Names>| n.as_ref().and_then(|n| n.en).unwrap_or("").to_string();
         Some(Location {
+            country_name,
             subdivision1_code: sub(0),
             subdivision2_code: sub(1),
             region_name: rec

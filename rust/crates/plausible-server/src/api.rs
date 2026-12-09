@@ -42,6 +42,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/stats/timeseries", get(timeseries))
         .route("/api/v1/stats/breakdown", get(breakdown))
         .route("/api/v1/stats/realtime/visitors", get(realtime))
+        .route("/api/v2/query", post(crate::query_v2::query))
+        .route("/api/docs/query/schema.json", get(crate::query_v2::schema))
         .route(
             "/api/stats/{domain}/suggestions/prop_key",
             get(prop_key_suggestions),
@@ -114,7 +116,7 @@ fn err(status: StatusCode, msg: impl Into<String>) -> Response {
 type Params = HashMap<String, String>;
 
 /// Bearer-key check plus site lookup, as `PlausibleWeb.Plugs.AuthorizePublicAPI`.
-async fn authorize(
+pub(crate) async fn authorize(
     st: &AppState,
     headers: &HeaderMap,
     p: &Params,
@@ -189,7 +191,7 @@ async fn authorize(
 }
 
 /// The site's first day of stats, for `period=all` (`Site.stats_start_date`).
-async fn stats_start(st: &AppState, site_id: i64, tz: &str) -> Option<time::Date> {
+pub(crate) async fn stats_start(st: &AppState, site_id: i64, tz: &str) -> Option<time::Date> {
     pl_db::sqlx::query_scalar(
         "SELECT coalesce(stats_start_date, (native_stats_start_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date,
                          (inserted_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date)
@@ -253,6 +255,7 @@ pub(crate) async fn build_query(
         realtime_minutes,
         filters,
         goals,
+        utc_bounds: None,
     })
 }
 

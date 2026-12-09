@@ -21,6 +21,7 @@ pub enum Metric {
     BounceRate,
     VisitDuration,
     ConversionRate,
+    GroupConversionRate,
     TimeOnPage,
     ScrollDepth,
     Percentage,
@@ -37,6 +38,7 @@ impl Metric {
             "bounce_rate" => Metric::BounceRate,
             "visit_duration" => Metric::VisitDuration,
             "conversion_rate" => Metric::ConversionRate,
+            "group_conversion_rate" => Metric::GroupConversionRate,
             "time_on_page" => Metric::TimeOnPage,
             "scroll_depth" => Metric::ScrollDepth,
             "percentage" => Metric::Percentage,
@@ -54,6 +56,7 @@ impl Metric {
             Metric::BounceRate => "bounce_rate",
             Metric::VisitDuration => "visit_duration",
             Metric::ConversionRate => "conversion_rate",
+            Metric::GroupConversionRate => "group_conversion_rate",
             Metric::TimeOnPage => "time_on_page",
             Metric::ScrollDepth => "scroll_depth",
             Metric::Percentage => "percentage",
@@ -109,7 +112,10 @@ pub fn property(p: &str) -> Result<(Column, String), QueryError> {
         "visit:utm_campaign" => Column::Event("utm_campaign"),
         "visit:utm_content" => Column::Event("utm_content"),
         "visit:utm_term" => Column::Event("utm_term"),
-        "visit:device" => Column::Event("screen_size"),
+        "visit:device" | "visit:screen" => Column::Event("screen_size"),
+        "visit:country_name" => Column::Event("country_name"),
+        "visit:region_name" => Column::Event("region_name"),
+        "visit:city_name" => Column::Event("city_name"),
         "visit:browser" => Column::Event("browser"),
         "visit:browser_version" => Column::Event("browser_version"),
         "visit:os" => Column::Event("operating_system"),
@@ -155,8 +161,77 @@ pub struct Filter {
     pub negate: bool,
     /// OR-ed exact values.
     pub values: Vec<String>,
-    /// Set for wildcard filters (`*`, `**`): the anchored regex of `page_regex/1`.
+    /// Set for pattern filters (wildcards, `matches`, `contains`): a Postgres ARE.
     pub regex: Option<String>,
+    /// v2 `{"case_sensitive": false}`.
+    pub ci: bool,
+    /// v2 `and` / `or` / `not` / `has_done` trees; `column` and `values` are unused then.
+    pub tree: Option<Box<Tree>>,
+}
+
+/// Logical filter groups of Query API v2 (`not` is `And` with `negate`,
+/// `has_not_done` is `HasDone` with `negate`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tree {
+    And(Vec<Filter>),
+    Or(Vec<Filter>),
+    HasDone(Vec<Filter>),
+}
+
+impl Filter {
+    pub fn leaf(column: Column, negate: bool, values: Vec<String>, regex: Option<String>) -> Self {
+        Filter {
+            column,
+            negate,
+            values,
+            regex,
+            ci: false,
+            tree: None,
+        }
+    }
+
+    pub fn tree(t: Tree, negate: bool) -> Self {
+        Filter {
+            column: Column::Event(""),
+            negate,
+            values: vec![],
+            regex: None,
+            ci: false,
+            tree: Some(Box::new(t)),
+        }
+    }
+
+    /// Leaf filters, optionally skipping those under `has_done` (`behavioral_filters: :ignore`).
+    pub fn leaves(&self, behavioral: bool) -> Vec<&Filter> {
+        match self.tree.as_deref() {
+            None => vec![self],
+            Some(Tree::HasDone(_)) if !behavioral => vec![],
+            Some(Tree::And(fs) | Tree::Or(fs) | Tree::HasDone(fs)) => {
+                fs.iter().flat_map(|f| f.leaves(behavioral)).collect()
+            }
+        }
+    }
+
+    pub fn is_behavioral(&self) -> bool {
+        matches!(self.tree.as_deref(), Some(Tree::HasDone(_)))
+    }
+}
+
+/// Postgres ARE matching any of `subs` literally (v2 `contains`).
+pub fn contains_regex(subs: &[String]) -> String {
+    let alts: Vec<String> = subs.iter().map(|s| regex_escape(s)).collect();
+    format!("(?:{})", alts.join("|"))
+}
+
+pub fn regex_escape(s: &str) -> String {
+    let mut esc = String::with_capacity(s.len() * 2);
+    for c in s.chars() {
+        if ".^$*+?()[]{}|\\-#".contains(c) {
+            esc.push('\\');
+        }
+        esc.push(c);
+    }
+    esc
 }
 
 /// `Plausible.Stats.Filters.Utils.split_page_patterns/1`: split on `|` not preceded by `\`.
@@ -219,12 +294,7 @@ pub fn parse_filters(s: &str) -> Result<Vec<Filter>, QueryError> {
                     None,
                 )
             };
-            Ok(Filter {
-                column,
-                negate,
-                values,
-                regex,
-            })
+            Ok(Filter::leaf(column, negate, values, regex))
         })
         .collect()
 }
@@ -279,6 +349,8 @@ pub struct Query {
     pub goals: Vec<Goal>,
     /// `with_imported=true`: add rows from completed imports (CE's Imported.merge).
     pub include_imported: bool,
+    /// v2 `date_range` given as two datetimes: inclusive naive-UTC bounds that replace `range`.
+    pub utc_bounds: Option<(time::PrimitiveDateTime, time::PrimitiveDateTime)>,
 }
 
 impl Query {
@@ -291,6 +363,7 @@ impl Query {
             filters: vec![],
             goals: vec![],
             include_imported: false,
+            utc_bounds: None,
         }
     }
 }

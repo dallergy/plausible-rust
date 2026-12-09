@@ -10,6 +10,7 @@ mod crypto;
 mod geo_names;
 mod geoip;
 mod io_routes;
+mod query_v2;
 mod remote_ip;
 mod reports;
 mod share;
