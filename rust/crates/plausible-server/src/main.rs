@@ -7,6 +7,7 @@ mod api;
 mod auth;
 mod config;
 mod crypto;
+mod csv_export;
 mod geo_names;
 mod geoip;
 mod io_routes;
