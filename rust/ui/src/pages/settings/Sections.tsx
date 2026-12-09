@@ -73,13 +73,38 @@ export function PropsSection({ domain }: { domain: string }) {
 
 export function IntegrationsSection({ domain }: { domain: string }) {
   const gsc = useResource(() => api.gsc(domain), [domain]);
+  // The Google callback lands here with ?gsc=connected|denied|unavailable|error.
+  const [gscFlash] = useState(() => {
+    const v = new URLSearchParams(location.search).get('gsc');
+    if (!v) return null;
+    history.replaceState(null, '', location.pathname);
+    return v === 'connected' ? { ok: true, text: 'Search Console connected. Pick the property for this site below.' }
+      : v === 'denied' ? { ok: false, text: 'Google access wasn’t granted, so nothing was connected.' }
+      : v === 'unavailable' ? { ok: false, text: 'Google isn’t set up on this server.' }
+      : { ok: false, text: 'Connecting to Google failed. Try again.' };
+  });
   const tokens = useResource(() => api.pluginTokens(domain), [domain]);
   const [fresh, setFresh] = useState<string | null>(null);
   return <>
-    <Card title="Google Search Console" desc="Shows the search terms that brought visitors from Google."
-      action={gsc.data?.connected ? <span class="badge badge-good">Connected{gsc.data.property ? ` · ${gsc.data.property}` : ''}</span> : <button class="btn" disabled={!gsc.data?.configured} onClick={() => api.gscAuthorize(domain).then((r) => location.assign(r.redirect_url)).catch((x) => toast(x.message))}>Connect with Google</button>}>
+    <Card title="Google Search Console" desc="Shows the search terms that brought visitors from Google, in the Sources report when you filter by Google."
+      action={gsc.data?.connected
+        ? <ConfirmButton label="Disconnect" title="Disconnect Search Console?" body="Search terms stop showing on the dashboard. You can connect again any time." confirmLabel="Disconnect" onConfirm={() => api.gscUnlink(domain).then(gsc.refresh)} />
+        : <button class="btn" disabled={!gsc.data?.configured} onClick={() => api.gscAuthorize(domain).then((r) => location.assign(r.redirect_url)).catch((x) => toast(x.message))}>Continue with Google</button>}>
       <ErrorNote error={gsc.error} />
+      {gscFlash && <div class={'notice ' + (gscFlash.ok ? 'notice-accent' : 'notice-error')} role="status">{gscFlash.text}</div>}
       {gsc.data && !gsc.data.configured && <div class="notice notice-accent">Google isn’t set up on this server yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart.</div>}
+      {gsc.data?.error === 'google_auth_error' && <div class="notice notice-error">Google rejected the saved sign-in. Disconnect and connect again.</div>}
+      {gsc.data?.error === 'failed_to_list_sites' && <div class="notice notice-error">Couldn’t load your Search Console properties from Google. Try again in a minute.</div>}
+      {gsc.data?.connected && <>
+        {gsc.data.email && <div class="muted" style={{ fontSize: 13 }}>Signed in as {gsc.data.email}</div>}
+        {gsc.data.properties && gsc.data.properties.length > 0
+          ? <Field label="Property" hint="The Search Console property that matches this site.">
+              <select class="select" value={gsc.data.property || ''} onChange={(e) => api.gscSetProperty(domain, (e.target as HTMLSelectElement).value).then((d) => { gsc.setData(d); toast('Property saved'); }).catch((x) => toast(x.message))}>
+                {!gsc.data.property && <option value="">Choose a property</option>}
+                {gsc.data.properties.map((p) => <option key={p} value={p}>{p.replace(/^sc-domain:/, 'Domain: ')}</option>)}
+              </select></Field>
+          : gsc.data.properties && <div class="notice">This Google account has no Search Console properties. Add {domain} in Search Console first.</div>}
+      </>}
     </Card>
     <Card title="Plugins API tokens" desc="Tokens for the WordPress plugin and other integrations." action={<button class="btn btn-primary" onClick={() => api.addPluginToken(domain, 'WordPress').then((r) => { setFresh(r.token); tokens.refresh(); }).catch((x) => toast(x.message))}>New token</button>}>
       {fresh && <div class="notice notice-accent"><strong>Copy this token now. It won't be shown again.</strong><code style={{ fontFamily: 'var(--mono)', wordBreak: 'break-all' }}>{fresh}</code></div>}

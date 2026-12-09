@@ -162,8 +162,8 @@ function Team({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
         {canManage && <button class="btn btn-primary" disabled={!name.trim() || name === team.name}>Save</button>}
       </form>
     </Card>
-    <Card title="Require two-factor authentication" desc={<>Every member must turn on 2FA. Members without it are emailed and can't use team sites until they do.{canManage && !me.totp_enabled && !team.force_2fa && <> <Link href="/settings/security">Turn on 2FA for your own account</Link> first.</>}</>}
-      action={canManage ? <Switch label="Require two-factor authentication" checked={!!team.force_2fa} disabled={!team.force_2fa && !me.totp_enabled} onChange={(on) => on
+    <Card title="Require two-factor authentication" desc={<>Every member must turn on 2FA. Members without it are emailed and can't use team sites until they do.{canManage && !me.totp_enabled && !team.force_2fa && <> You'll be asked to set it up for yourself too.</>}</>}
+      action={canManage ? <Switch label="Require two-factor authentication" checked={!!team.force_2fa} onChange={(on) => on
         ? teams.force2fa(team.identifier, true).then(() => auth.me().then(onMe)).then(() => toast('Two-factor is now required')).catch((x) => toast(x.message))
         : setF2aOff(true)} /> : <span class={'badge ' + (team.force_2fa ? 'badge-good' : '')}>{team.force_2fa ? 'Required' : 'Optional'}</span>} />
     {f2aOff && <PwDialog title="Stop requiring two-factor" fields={[]} onClose={() => setF2aOff(false)} submit={(v) => teams.force2fa(team.identifier, false, v.password).then(() => auth.me().then(onMe))} done="Two-factor is optional again" />}

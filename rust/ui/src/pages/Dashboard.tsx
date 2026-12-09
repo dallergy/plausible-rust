@@ -82,6 +82,11 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const total = Number(agg.data?.visitors?.value ?? 0);
   const segs = useResource(() => shared ? Promise.resolve([] as Segment[]) : segmentsApi.list(domain).catch(() => [] as Segment[]), [domain]);
   const ctx: DashCtx = { domain, q, range, filters, canEdit: !!site.data && site.data.role !== 'viewer' && site.data.role !== 'billing', segments: segs.data || [], refreshSegments: segs.refresh, addFilter, total, shared: !!shared };
+  // Like CE: with one source filtered, Sources drills into its referrers, and Google into search terms.
+  const srcFilter = filters.find((f) => f.key === 'visit:source' && f.op === '==' && !f.value.includes('|'));
+  const sourceTabs: [string, string, string][] = srcFilter
+    ? [...(srcFilter.value === 'Google' ? [['gsc', 'Search terms', 'Search term'] as [string, string, string]] : []), ['visit:referrer', 'Referrers', 'Referrer'], ['utm', 'Campaigns', 'Campaign']]
+    : [['visit:channel', 'Channels', 'Channel'], ['visit:source', 'Sources', 'Source'], ['utm', 'Campaigns', 'Campaign']];
   const segName = (id: string) => (segs.data || []).find((x) => String(x.id) === id)?.name || `#${id}`;
   const rangeTitle = range === 'custom' && custom ? `${fmtDate(custom[0], 'long')} – ${fmtDate(custom[1], 'long')}` : RANGES.find((r) => r.key === range)?.title;
   const [customOpen, setCustomOpen] = useState(false);
@@ -150,7 +155,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
       </section>
 
       <div class="grid-panels">
-        <Panel ctx={ctx} title="Sources" tabs={[['visit:channel', 'Channels', 'Channel'], ['visit:source', 'Sources', 'Source'], ['utm', 'Campaigns', 'Campaign']]} />
+        <Panel ctx={ctx} title="Sources" tabs={sourceTabs} />
         <Panel ctx={ctx} title="Pages" tabs={[['event:page', 'Top pages', 'Page'], ['visit:entry_page', 'Entry pages', 'Entry page'], ['visit:exit_page', 'Exit pages', 'Exit page']]} />
         <Panel ctx={ctx} title="Locations" tabs={[['visit:country', 'Countries', 'Country'], ['visit:region', 'Regions', 'Region'], ['visit:city', 'Cities', 'City']]} />
         <Panel ctx={ctx} title="Devices" tabs={[['visit:browser', 'Browsers', 'Browser'], ['visit:os', 'Operating systems', 'OS'], ['visit:device', 'Screen sizes', 'Screen size']]} />
@@ -269,12 +274,20 @@ export function rowName(property: string, r: Record<string, unknown>) {
 }
 
 function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [string, string, string][] }) {
-  const [tab, setTab] = useState(tabs[0][0]);
+  const [tabState, setTab] = useState(tabs[0][0]);
+  // Tabs change when a source filter is added; until the effect below runs, fall back to the first tab.
+  const tab = tabs.some((t) => t[0] === tabState) ? tabState : tabs[0][0];
+  const tabsKey = tabs.map((t) => t[0]).join();
+  useEffect(() => { setTab(tabs[0][0]); }, [tabsKey]);
   const [utm, setUtm] = useState('visit:utm_campaign');
   const [detail, setDetail] = useState(false);
   const property = tab === 'utm' ? utm : tab;
   const col = tab === 'utm' ? UTM.find((u) => u[0] === utm)![1] : tabs.find((t) => t[0] === tab)![2];
-  const data = useResource(() => stats.breakdown(ctx.q, property, ['visitors'], 9), [JSON.stringify(ctx.q), property]);
+  const isGsc = property === 'gsc';
+  const data = useResource(() => isGsc
+    ? stats.searchTerms(ctx.domain, ctx.q, 9).then((rs) => rs.map((t) => ({ gsc: t.name, visitors: t.visitors, impressions: t.impressions, ctr: t.ctr, position: t.position })))
+    : stats.breakdown(ctx.q, property, ['visitors'], 9), [JSON.stringify(ctx.q), property]);
+  const gscErr = isGsc && data.error ? gscMessage((data.error as { code?: string }).code, ctx.canEdit) : null;
   const rows = data.data || [];
   const max = Math.max(1, ...rows.map((r) => Number(r.visitors) || 0));
   const isCountry = property === 'visit:country';
@@ -286,12 +299,12 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
       <div class="tabs" role="tablist" aria-label={title}>{tabs.map((t) => <button key={t[0]} role="tab" aria-selected={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}</button>)}</div>
     </div>
     <div class="col-head"><span style={{ flex: 1 }}>{col}</span><span style={{ width: 76, textAlign: 'right' }}>Visitors</span><span style={{ width: 56, textAlign: 'right' }}>%</span></div>
-    <ErrorNote error={data.error} />
-    {data.loading && !data.data ? (data.error ? null : <Skeleton rows={6} />) : rows.length === 0 ? <div class="empty">No data yet</div> :
+    {gscErr ? <div class="empty">{gscErr.text}{gscErr.link && <> <Link href={`/${encodeURIComponent(ctx.domain)}/settings/integrations`}>{gscErr.link}</Link></>}</div> : <ErrorNote error={data.error} />}
+    {gscErr ? null : data.loading && !data.data ? (data.error ? null : <Skeleton rows={6} />) : rows.length === 0 ? <div class="empty">No data yet</div> :
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {rows.map((r, i) => {
           const raw = String(r[propName(property)] ?? ''); const v = Number(r.visitors) || 0;
-          return <button key={i} class="bar-row" title={`Filter by ${rowName(property, r)}`} onClick={() => ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r))}>
+          return <button key={i} class="bar-row" title={isGsc ? `${fmtNum(Number(r.impressions) || 0)} impressions · CTR ${fmtPct(Number(r.ctr) || 0)} · position ${(Number(r.position) || 0).toFixed(1)}` : `Filter by ${rowName(property, r)}`} onClick={() => { if (!isGsc) ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r)); }}>
             <span class="fill" style={{ width: (v / max) * 100 + '%' }} />
             {isCountry && <span class="cc">{raw}</span>}
             <span class="name">{rowName(property, r) || '(none)'}</span>
@@ -301,7 +314,7 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
         })}
       </div>}
     <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', justifyContent: 'center' }}>
-      <button class="btn btn-ghost btn-sm" onClick={() => setDetail(true)} disabled={!rows.length}>View all<Icon name="arrow" size={14} stroke={2} /></button>
+      <button class="btn btn-ghost btn-sm" onClick={() => setDetail(true)} disabled={!rows.length || isGsc}>View all<Icon name="arrow" size={14} stroke={2} /></button>
     </div>
     {detail && <DetailDialog ctx={ctx} property={property} title={`${title} · ${col}`} col={col} onClose={() => setDetail(false)} />}
   </section>;
@@ -413,4 +426,11 @@ function SaveSegment({ ctx, onClose }: { ctx: DashCtx; onClose: () => void }) {
       </Field>
     </div>
   </Dialog>;
+}
+
+function gscMessage(code: string | undefined, canEdit: boolean): { text: string; link?: string } {
+  if (code === 'not_configured') return canEdit ? { text: 'Search terms come from Google Search Console.', link: 'Connect it in site settings' } : { text: 'Search terms aren’t set up for this site.' };
+  if (code === 'period_too_recent') return { text: 'Google sends search terms about 36 hours late. Pick a longer period.' };
+  if (code === 'unsupported_filters') return { text: 'Search terms can’t be combined with the other filters you have on.' };
+  return { text: 'Couldn’t load search terms from Google right now.' };
 }

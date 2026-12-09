@@ -28,11 +28,11 @@ async function req<T>(method: string, path: string, body?: unknown, retried = fa
   const data = text ? safeJson(text) : null;
   if (!res.ok) {
     if (res.status === 403 && method !== 'GET' && !retried) { csrf = null; return req<T>(method, path, body, true); }
-    const err = (data && typeof data === 'object' ? data : {}) as { error?: string; message?: string; errors?: Record<string, string[]> };
+    const err = (data && typeof data === 'object' ? data : {}) as { error?: string; error_code?: string; message?: string; errors?: Record<string, string[]> };
     // A team requires 2FA and this user has none: the app sends them to security settings.
     if (res.status === 403 && String(err.error ?? '').startsWith('force_2fa')) window.dispatchEvent(new CustomEvent('pl:force2fa'));
     const fields = err.errors ? Object.entries(err.errors).map(([k, v]) => `${k} ${v.join(', ')}`).join('; ') : '';
-    throw new ApiError(res.status, String(err.error ?? res.status), String(err.message ?? err.error ?? (fields || res.statusText || 'Request failed')), err.errors);
+    throw new ApiError(res.status, String(err.error_code ?? err.error ?? res.status), String(err.message ?? err.error ?? (fields || res.statusText || 'Request failed')), err.errors);
   }
   return data as T;
 }
@@ -141,8 +141,10 @@ export const sites = {
   deleteShield: (d: string, k: ShieldKind, id: string) => del(s(d) + `/shields/${k}/${enc(id)}`),
   emailReports: (d: string) => get<EmailReports>(s(d) + '/email-reports'),
   updateEmailReports: (d: string, b: EmailReports) => put<EmailReports>(s(d) + '/email-reports', b),
-  gsc: (d: string) => get<{ configured: boolean; connected: boolean; property?: string | null; email?: string | null }>(s(d) + '/integrations/gsc'),
-  gscAuthorize: (d: string) => post<{ redirect_url: string }>(s(d) + '/integrations/gsc/authorize'),
+  gsc: (d: string) => get<GscStatus>(s(d) + '/google-search'),
+  gscAuthorize: (d: string) => post<{ redirect_url: string }>(s(d) + '/google-search/authorize'),
+  gscSetProperty: (d: string, property: string) => put<GscStatus>(s(d) + '/google-search', { property }),
+  gscUnlink: (d: string) => del(s(d) + '/google-search'),
   pluginTokens: (d: string) => get<{ id: string; description: string; hint: string; inserted_at: string; last_used_at?: string | null }[]>(s(d) + '/plugin-tokens'),
   addPluginToken: (d: string, description: string) => post<{ token: string; hint: string }>(s(d) + '/plugin-tokens', { description }),
   deletePluginToken: (d: string, id: string) => del(s(d) + `/plugin-tokens/${enc(id)}`),
@@ -187,7 +189,13 @@ export const segments = {
   remove: (d: string, id: number) => del(`/api/${enc(d)}/segments/${id}`),
 };
 
+export interface GscStatus { configured: boolean; connected: boolean; email?: string | null; property?: string | null; properties?: string[] | null; error?: 'google_auth_error' | 'failed_to_list_sites' | null }
+export interface SearchTerm { name: string; visitors: number; impressions: number; ctr: number; position: number }
+
 export const stats = {
+  /** CE StatsController.google_search_terms. Errors carry error_code (not_configured, unsupported_filters, period_too_recent). */
+  searchTerms: (d: string, q: StatsQuery, limit = 9, page = 0, search = '') =>
+    get<{ results: SearchTerm[] }>(`/api/stats/${enc(d)}/google-search-terms` + qs({ period: q.period, date: q.date, filters: q.filters, auth: q.auth, limit, page, search })).then((r) => r.results),
   aggregate: (q: StatsQuery, metrics: Metric[], compare = true) =>
     get<{ results: Agg }>('/api/v1/stats/aggregate' + qs({ ...q, metrics: metrics.join(','), compare: compare ? 'previous_period' : undefined })).then((r) => r.results),
   timeseries: (q: StatsQuery, metric: Metric, interval: string) =>
