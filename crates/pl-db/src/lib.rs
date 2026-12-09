@@ -2,6 +2,7 @@
 
 pub mod copy;
 pub mod jobs;
+pub mod locations;
 pub mod writer;
 
 use std::time::Duration;

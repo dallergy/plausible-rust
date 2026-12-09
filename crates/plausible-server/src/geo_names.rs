@@ -1,5 +1,6 @@
 //! Region and city names for breakdown rows (`visit:region_name`, `visit:city_name` in CE),
-//! from `location_names` (filled at ingestion from the GeoIP database).
+//! from `location_names` (CE's `location` data, seeded by `pl_db::locations`, plus GeoIP
+//! names seen at ingestion). Like CE, an unknown region shows its code and an unknown city "N/A".
 
 use pl_db::sqlx::PgPool;
 use serde_json::{json, Value};
@@ -30,7 +31,11 @@ pub async fn label(pool: &PgPool, prop: &str, results: &mut Value) {
     let names: std::collections::HashMap<String, String> = names.into_iter().collect();
     for r in rows.iter_mut() {
         let code = r.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        let name = names.get(&code).cloned().unwrap_or(code);
+        let name = match names.get(&code) {
+            Some(n) => n.clone(),
+            None if key == "city" => "N/A".to_string(),
+            None => code,
+        };
         if let Some(o) = r.as_object_mut() {
             o.insert(name_key.into(), json!(name));
         }

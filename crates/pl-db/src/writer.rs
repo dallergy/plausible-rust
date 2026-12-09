@@ -77,7 +77,7 @@ pub fn spawn(pool: PgPool, cfg: WriterConfig) -> (WriterHandle, tokio::task::Joi
                     Some(WriteOp::Session(s)) => { sessions.insert((s.site_id, s.session_id), *s); false }
                     Some(WriteOp::Place(p)) => {
                         let (code, name) = *p;
-                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name) VALUES ($1, $2) ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name WHERE location_names.name <> EXCLUDED.name")
+                        if let Err(e) = sqlx::query("INSERT INTO location_names (code, name) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING")
                             .bind(code).bind(name).execute(&pool).await {
                             tracing::warn!(error = %e, "location name not saved");
                         }
