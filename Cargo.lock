@@ -1568,19 +1568,23 @@ dependencies = [
 name = "pl-ingest"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
+ "fancy-regex",
+ "flate2",
  "lru",
  "maxminddb",
  "pl-core",
  "pl-db",
  "psl",
  "rand 0.8.8",
+ "regex-lite",
+ "regex-syntax",
  "serde",
  "serde_json",
  "siphasher",
  "time",
  "tracing",
  "url",
- "woothee",
 ]
 
 [[package]]
@@ -1913,6 +1917,12 @@ dependencies = [
  "memchr",
  "regex-syntax",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"
@@ -3148,16 +3158,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "woothee"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "896174c6a4779d4d7d4523dd27aef7d46609eda2497e370f6c998325c6bf6971"
-dependencies = [
- "lazy_static",
- "regex",
-]
 
 [[package]]
 name = "writeable"

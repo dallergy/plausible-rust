@@ -53,8 +53,11 @@ harness that replays the same requests against upstream and this server.
 - Storage: Postgres replaces ClickHouse. Sessions are one mutable row (upsert) instead of
   VersionedCollapsingMergeTree `sign` pairs. Unknown country is `''` instead of `\0\0`.
 - Unique visitors use exact `count(DISTINCT)`; ClickHouse `uniq` is approximate (under 2% off).
-- UA parsing uses `woothee` instead of UAInspector (Matomo device detector). Browser and OS
-  names are mapped to upstream spellings for common agents; rare agents will differ.
+- UA parsing (`pl-ingest/src/ua.rs`) ports UAInspector over CE v3.2.2's own database
+  (Matomo device-detector 6.3.2, compiled by `scripts/gen_ua_db.py`). All 33,387 Matomo
+  fixture agents give the same bot flag, browser, browser version, OS, OS version and
+  screen size as CE's `put_user_agent`. Patterns run per agent behind a literal prefilter;
+  agents are cached (2,000) and new ones parsed one at a time to bound memory.
 - Referrer matching in `referers.yml` walks parent domains; RefInspector has extra path rules.
 - `u` must be an absolute URL (`url` crate); Elixir's `URI.parse` also accepts relative ones.
 - The web app is a JSON API (`docs/app-api.md`) plus the new UI instead of Phoenix
