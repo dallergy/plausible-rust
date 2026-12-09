@@ -32,3 +32,5 @@ Filter suggestions: `GET /api/stats/:domain/suggestions/:name?q=` and `.../custo
 Saved segments: `GET/POST /api/:domain/segments`, `DELETE /api/:domain/segments/:id` (CE shapes; v2 filters in segment_data). Applied as `segment==<id>` in the v1 filters param. City and region filters from rows or suggestions use `visit:city_name` / `visit:region_name` so chips show names.
 
 Google Search Console: `GET/PUT/DELETE /api/sites/:domain/google-search`, `POST .../google-search/authorize` (callback lands on `/:domain/settings/integrations?gsc=...`). Dashboard search terms: `GET /api/stats/:domain/google-search-terms`, shown as a "Search terms" tab in Sources when the filter is `visit:source==Google`; a single source filter also switches Sources to Referrers (`visit:referrer`).
+
+Comparison: aggregate is called with CE's `comparison`, `compare_from`/`compare_to`, `match_day_of_week`; the dashed series uses the returned `comparison.{from,to}`. URL: `compare=off|year_over_year|custom`, `compare_from`, `compare_to`, `match_dow=off`. Exit pages detail shows `exit_rate`.

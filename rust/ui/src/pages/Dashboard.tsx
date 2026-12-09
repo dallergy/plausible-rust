@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { segments as segmentsApi, share, sites as sitesApi, stats, type Segment, type Metric, type Site, type StatsQuery } from '../lib/api';
+import { segments as segmentsApi, share, sites as sitesApi, stats, type Comparison, type CompareMode, type Segment, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
 import { useInterval, useNarrow, useOutsideClose, useResource } from '../lib/hooks';
-import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, windowParam, windows, type Filter, type RangeKey } from '../lib/query';
+import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, type Filter, type RangeKey } from '../lib/query';
 import { Chart, type Point } from '../components/Chart';
-import { Dialog, ErrorNote, Field, Icon, Skeleton, TopBar, toast } from '../components/ui';
+import { Dialog, ErrorNote, Field, Icon, Skeleton, Switch, TopBar, toast } from '../components/ui';
 import { Conversions } from './Conversions';
 
 interface MetricDef { key: Metric; label: string; fmt: (v: number) => string; lowerIsBetter?: boolean }
@@ -30,7 +30,13 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const range = (search.get('period') as RangeKey) || '30d';
   const custom = search.get('date')?.split(',') as [string, string] | undefined;
   const filters = parseFilters(search.get('f'));
-  const compare = search.get('compare') !== 'off' && range !== 'realtime' && range !== 'all';
+  // Comparison lives in the URL like CE: compare=off|previous_period|year_over_year|custom, compare_from/compare_to, match_dow=off.
+  const cmpParam = search.get('compare');
+  const cmpMode: CompareMode = cmpParam === 'year_over_year' || cmpParam === 'custom' ? cmpParam : 'previous_period';
+  const cmpFrom = search.get('compare_from') || undefined, cmpTo = search.get('compare_to') || undefined;
+  const compare = cmpParam !== 'off' && range !== 'realtime' && range !== 'all' && (cmpMode !== 'custom' || !!(cmpFrom && cmpTo));
+  const cmp: Comparison | null = compare ? { mode: cmpMode, from: cmpFrom, to: cmpTo, matchDow: search.get('match_dow') !== 'off' } : null;
+  const cmpLabel = cmpMode === 'year_over_year' ? 'Last year' : cmpMode === 'custom' ? 'Comparison' : 'Previous period';
   const withImported = search.get('imported') !== 'off';
   const ivs = INTERVALS[range] || ['date'];
   const interval = ivs.includes(search.get('interval') || '') ? search.get('interval')! : ivs[0];
@@ -49,28 +55,37 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   };
   const removeFilter = (i: number) => { const fs = filters.filter((_, j) => j !== i); setParam({ f: fs.length ? filtersParam(fs) : null }); };
 
-  const win = windows(range, tz, custom);
   const q: StatsQuery = {
     site_id: domain, auth: authToken, filters: filters.length ? filtersParam(filters) : undefined, with_imported: withImported || undefined,
     ...(range === 'custom' ? { period: 'custom', date: custom?.join(',') } : { period: range }),
   };
   const qKey = JSON.stringify(q);
 
-  const agg = useResource(() => stats.aggregate(q, METRICS.map((m) => m.key), compare), [qKey, compare]);
-  const series = useResource(async (): Promise<Point[]> => {
-    const cur = await stats.timeseries(q, metric, interval);
-    let prev: typeof cur = [];
-    if (compare && win) prev = await stats.timeseries({ ...q, period: 'custom', date: windowParam(win.prev) }, metric, interval).catch(() => []);
+  const cmpKey = JSON.stringify(cmp);
+  const aggRes = useResource(() => stats.aggregate(q, METRICS.map((m) => m.key), cmp), [qKey, cmpKey]);
+  const agg = { ...aggRes, data: aggRes.data?.results };
+  // The server says which window it compared against; the dashed line uses the same one.
+  const cmpWin = compare ? aggRes.data?.comparison : null;
+  const curSeries = useResource(() => stats.timeseries(q, metric, interval), [qKey, metric, interval]);
+  const prevSeries = useResource(() => cmpWin ? stats.timeseries({ ...q, period: 'custom', date: `${cmpWin.from},${cmpWin.to}` }, metric, interval).catch(() => []) : Promise.resolve([]),
+    [qKey, metric, interval, cmpWin?.from, cmpWin?.to]);
+  const series = useMemo((): { data?: Point[]; error?: Error | null } => {
+    const cur = curSeries.data; if (!cur) return { error: curSeries.error };
+    const prev = compare ? prevSeries.data || [] : [];
     const style = interval === 'month' ? 'month' : interval === 'hour' ? (range === 'day' ? 'minute' : 'hour') : interval === 'minute' ? 'minute' : 'day';
     const now = nowIn(tz);
-    return cur.map((r, i) => ({
+    return { data: cur.map((r, i) => ({
       label: (interval === 'week' ? 'Week of ' : '') + fmtDate(String(r.date), style as 'day'),
       // Buckets that start in the future have no data yet: leave a gap instead of a drop to zero.
       value: r[metric] == null || String(r.date) > now ? null : Number(r[metric]),
       prev: prev[i] && prev[i][metric] != null ? Number(prev[i][metric]) : null,
       prevLabel: prev[i] ? (interval === 'week' ? 'Week of ' : '') + fmtDate(String(prev[i].date), style as 'day') : '',
-    }));
-  }, [qKey, metric, interval, compare]);
+    })) };
+  }, [curSeries.data, curSeries.error, prevSeries.data, compare]);
+  const [cmpCustomOpen, setCmpCustomOpen] = useState(false);
+  const cmpCtl: CompareCtl = { enabled: compare, mode: cmpMode, matchDow: search.get('match_dow') !== 'off', label: cmpLabel, can: range !== 'realtime' && range !== 'all',
+    set: (m) => m === 'custom' ? setCmpCustomOpen(true) : setParam({ compare: m === 'previous_period' ? null : m, compare_from: null, compare_to: null }),
+    toggleDow: () => setParam({ match_dow: search.get('match_dow') === 'off' ? null : 'off' }) };
 
   const [live, setLive] = useState<number | null>(null);
   const pollLive = () => stats.realtime(domain, authToken).then(setLive).catch(() => {});
@@ -109,18 +124,18 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
           <button aria-label={`Remove filter ${dimLabel(f.key)}`} onClick={() => removeFilter(i)}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
         {filters.length > 1 && <button class="link-btn" style={{ color: 'var(--muted)' }} onClick={() => setParam({ f: null })}>Clear all</button>}
         <div class="spacer" />
-        {range !== 'realtime' && range !== 'all' && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }}>
-          <input type="checkbox" checked={compare} onChange={() => setParam({ compare: compare ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Compare</label>}
+        {cmpCtl.can && <CompareMenu c={cmpCtl} />}
         {site.data?.has_imported_data && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
           <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
-        <DateMenu range={range} title={rangeTitle || ''} compare={compare} canCompare={range !== 'realtime' && range !== 'all'}
-          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)} onCompare={() => setParam({ compare: compare ? 'off' : null })}
+        <DateMenu range={range} title={rangeTitle || ''} cmp={cmpCtl}
+          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)}
           imported={site.data?.has_imported_data ? withImported : undefined} onImported={() => setParam({ imported: withImported ? 'off' : null })} />
         <div class="seg hide-sm" role="group" aria-label="Date range">
           {RANGES.map((r) => <button key={r.key} aria-pressed={range === r.key} onClick={() => setParam({ period: r.key, date: null, interval: null })}>{r.label}</button>)}
           <button aria-pressed={range === 'custom'} aria-label="Custom range" onClick={() => setCustomOpen(true)}><Icon name="calendar" size={15} /></button>
         </div>
       </div>
+      {cmpCustomOpen && <CustomRange title="Compare with" initial={cmpFrom && cmpTo ? [cmpFrom, cmpTo] : undefined} onClose={() => setCmpCustomOpen(false)} onApply={(a, b) => { setCmpCustomOpen(false); setParam({ compare: 'custom', compare_from: a, compare_to: b }); }} />}
       {customOpen && <CustomRange initial={custom} onClose={() => setCustomOpen(false)} onApply={(a, b) => { setCustomOpen(false); setParam({ period: 'custom', date: `${a},${b}`, interval: null }); }} />}
 
       <section class="card" aria-label="Overview" style={{ overflow: 'hidden' }}>
@@ -144,7 +159,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
             <div class="spacer" />
             <span class="hide-sm" style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12.5, color: 'var(--ink2)' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 2, borderRadius: 2, background: 'var(--accent)' }} />This period</span>
-              {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />Previous period</span>}
+              {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />{cmpLabel}</span>}
             </span>
             <a class="btn btn-ghost btn-icon hide-sm" href={`/${encodeURIComponent(domain)}/export${qsOf({ period: q.period, date: q.date, filters: q.filters, with_imported: q.with_imported ? 'true' : undefined, auth: q.auth })}`} download aria-label="Download CSV export" title="Download CSV export"><Icon name="download" size={15} /></a>
             {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setParam({ interval: iv })}>{INTERVAL_LABEL[iv]}</button>)}</div>}
@@ -185,10 +200,10 @@ function SiteSwitcher({ domain }: { domain: string }) {
   </div>;
 }
 
-function CustomRange({ initial, onClose, onApply }: { initial?: [string, string]; onClose: () => void; onApply: (a: string, b: string) => void }) {
+function CustomRange({ initial, onClose, onApply, title = 'Custom date range' }: { initial?: [string, string]; onClose: () => void; onApply: (a: string, b: string) => void; title?: string }) {
   const [a, setA] = useState(initial?.[0] || ''); const [b, setB] = useState(initial?.[1] || '');
   const ok = a && b && a <= b;
-  return <Dialog title="Custom date range" onClose={onClose} footer={<><button class="btn" onClick={onClose}>Cancel</button><button class="btn btn-primary" disabled={!ok} onClick={() => onApply(a, b)}>Apply</button></>}>
+  return <Dialog title={title} onClose={onClose} footer={<><button class="btn" onClick={onClose}>Cancel</button><button class="btn btn-primary" disabled={!ok} onClick={() => onApply(a, b)}>Apply</button></>}>
     <div class="dialog-body"><div class="form-grid">
       <label class="field">From<input class="input" type="date" value={a} max={b || undefined} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></label>
       <label class="field">To<input class="input" type="date" value={b} min={a || undefined} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></label>
@@ -323,7 +338,7 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
 const DETAIL_COLS: Record<string, [Metric, string, (v: number) => string][]> = {
   page: [['visitors', 'Visitors', fmtNum], ['pageviews', 'Pageviews', fmtNum], ['bounce_rate', 'Bounce rate', (v) => fmtPct(v)], ['time_on_page', 'Time on page', fmtDuration], ['scroll_depth', 'Scroll depth', (v) => fmtPct(v)]],
   entry: [['visitors', 'Visitors', fmtNum], ['visits', 'Entrances', fmtNum], ['bounce_rate', 'Bounce rate', (v) => fmtPct(v)], ['visit_duration', 'Visit duration', fmtDuration]],
-  exit: [['visitors', 'Visitors', fmtNum], ['visits', 'Exits', fmtNum]],
+  exit: [['visitors', 'Unique exits', fmtNum], ['visits', 'Total exits', fmtNum], ['exit_rate', 'Exit rate', (v) => fmtPct(v)]],
   visit: [['visitors', 'Visitors', fmtNum], ['visits', 'Visits', fmtNum], ['bounce_rate', 'Bounce rate', (v) => fmtPct(v)], ['visit_duration', 'Visit duration', fmtDuration]],
 };
 
@@ -380,7 +395,7 @@ function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone
 }
 
 /** Phones get one "Today ▾" menu instead of the segmented range control, like Plausible's date picker. */
-function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onCompare, imported, onImported }: { range: RangeKey; title: string; compare: boolean; canCompare: boolean; onRange: (k: RangeKey) => void; onCustom: () => void; onCompare: () => void; imported?: boolean; onImported: () => void }) {
+function DateMenu({ range, title, cmp, onRange, onCustom, imported, onImported }: { range: RangeKey; title: string; cmp: CompareCtl; onRange: (k: RangeKey) => void; onCustom: () => void; imported?: boolean; onImported: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   const pick = (fn: () => void) => () => { setOpen(false); fn(); };
@@ -391,8 +406,7 @@ function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onComp
     {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 220 }}>
       {RANGES.map((r) => <button key={r.key} role="menuitemradio" aria-checked={range === r.key} class="menu-item" onClick={pick(() => onRange(r.key))}><span style={{ fontWeight: range === r.key ? 600 : 500 }}>{r.title}</span>{range === r.key && <Icon name="check" size={14} />}</button>)}
       <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: 500 }}>Custom range…</span></button>
-      {canCompare && <><div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
-        <button role="menuitemcheckbox" aria-checked={compare} class="menu-item" onClick={pick(onCompare)}><span style={{ fontWeight: 500 }}>Compare to previous period</span>{compare && <Icon name="check" size={14} />}</button></>}
+      {cmp.can && <><div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} /><CompareItems c={cmp} pick={pick} /></>}
       {imported !== undefined && <button role="menuitemcheckbox" aria-checked={imported} class="menu-item" onClick={pick(onImported)}><span style={{ fontWeight: 500 }}>Include imported data</span>{imported && <Icon name="check" size={14} />}</button>}
     </div>}
   </div>;
@@ -433,4 +447,31 @@ function gscMessage(code: string | undefined, canEdit: boolean): { text: string;
   if (code === 'period_too_recent') return { text: 'Google sends search terms about 36 hours late. Pick a longer period.' };
   if (code === 'unsupported_filters') return { text: 'Search terms can’t be combined with the other filters you have on.' };
   return { text: 'Couldn’t load search terms from Google right now.' };
+}
+
+interface CompareCtl { enabled: boolean; mode: CompareMode; matchDow: boolean; label: string; can: boolean; set: (m: CompareMode | 'off') => void; toggleDow: () => void }
+
+/** CE's "Compare to" choices plus the match-day-of-week toggle; shared by the desktop menu and the phone date menu. */
+function CompareItems({ c, pick }: { c: CompareCtl; pick: (fn: () => void) => () => void }) {
+  const opt = (m: CompareMode | 'off', label: string) => {
+    const on = m === 'off' ? !c.enabled : c.enabled && c.mode === m;
+    return <button key={m} role="menuitemradio" aria-checked={on} class="menu-item" onClick={pick(() => c.set(m))}><span style={{ fontWeight: on ? 600 : 500 }}>{label}</span>{on && <Icon name="check" size={14} />}</button>;
+  };
+  return <>
+    <div class="muted" style={{ padding: '6px 10px 4px', fontSize: 12, fontWeight: 500 }}>Compare to</div>
+    {opt('off', 'No comparison')}{opt('previous_period', 'Previous period')}{opt('year_over_year', 'Year over year')}{opt('custom', 'Custom period…')}
+    {c.enabled && c.mode !== 'custom' && <button role="menuitemcheckbox" aria-checked={c.matchDow} class="menu-item" onClick={() => c.toggleDow()}>
+      <span style={{ fontWeight: 500 }}>Match day of the week</span><Switch checked={c.matchDow} onChange={() => c.toggleDow()} label="Match day of the week" /></button>}
+  </>;
+}
+
+function CompareMenu({ c }: { c: CompareCtl }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(open, () => setOpen(false));
+  const pick = (fn: () => void) => () => { setOpen(false); fn(); };
+  return <div ref={ref} class="hide-sm" style={{ position: 'relative' }}>
+    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ color: c.enabled ? 'var(--ink)' : 'var(--ink2)', fontWeight: c.enabled ? 500 : 400 }}>
+      {c.enabled ? <><span style={{ width: 12, borderTop: '2px dashed var(--cmp)' }} />vs {c.label.toLowerCase()}</> : 'Compare'}<Icon name="chevron" size={14} /></button>
+    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 250 }}><CompareItems c={c} pick={pick} /></div>}
+  </div>;
 }

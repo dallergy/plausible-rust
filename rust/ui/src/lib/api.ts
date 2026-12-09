@@ -177,9 +177,11 @@ export const teams = {
 };
 
 /* ---------- Stats API v1 ---------- */
-export type Metric = 'visitors' | 'visits' | 'pageviews' | 'views_per_visit' | 'bounce_rate' | 'visit_duration' | 'events' | 'conversion_rate' | 'time_on_page' | 'scroll_depth';
+export type Metric = 'visitors' | 'visits' | 'pageviews' | 'views_per_visit' | 'bounce_rate' | 'visit_duration' | 'events' | 'conversion_rate' | 'time_on_page' | 'scroll_depth' | 'exit_rate';
 export interface StatsQuery { site_id: string; period: string; date?: string; filters?: string; with_imported?: boolean; auth?: string }
 type Agg = Record<string, { value: number; change?: number | null }>;
+export type CompareMode = 'previous_period' | 'year_over_year' | 'custom';
+export interface Comparison { mode: CompareMode; from?: string; to?: string; matchDow: boolean }
 /* ---------- Saved segments (CE internal API) ---------- */
 export type V2Filter = [string, string, (string | number)[]] | unknown[];
 export interface Segment { id: number; name: string; type: 'personal' | 'site'; segment_data: { filters: V2Filter[]; labels?: Record<string, string> }; owner_id?: number | null; owner_name?: string | null; inserted_at?: string; updated_at?: string }
@@ -196,8 +198,11 @@ export const stats = {
   /** CE StatsController.google_search_terms. Errors carry error_code (not_configured, unsupported_filters, period_too_recent). */
   searchTerms: (d: string, q: StatsQuery, limit = 9, page = 0, search = '') =>
     get<{ results: SearchTerm[] }>(`/api/stats/${enc(d)}/google-search-terms` + qs({ period: q.period, date: q.date, filters: q.filters, auth: q.auth, limit, page, search })).then((r) => r.results),
-  aggregate: (q: StatsQuery, metrics: Metric[], compare = true) =>
-    get<{ results: Agg }>('/api/v1/stats/aggregate' + qs({ ...q, metrics: metrics.join(','), compare: compare ? 'previous_period' : undefined })).then((r) => r.results),
+  /** CE dashboard comparison params; the response's `comparison` window feeds the dashed graph line. */
+  aggregate: (q: StatsQuery, metrics: Metric[], cmp?: Comparison | null) =>
+    get<{ results: Agg; comparison?: { from: string; to: string } | null }>('/api/v1/stats/aggregate' + qs({ ...q, metrics: metrics.join(','),
+      comparison: cmp?.mode, compare_from: cmp?.mode === 'custom' ? cmp.from : undefined, compare_to: cmp?.mode === 'custom' ? cmp.to : undefined,
+      match_day_of_week: cmp && cmp.mode !== 'custom' ? String(cmp.matchDow) : undefined })),
   timeseries: (q: StatsQuery, metric: Metric, interval: string) =>
     get<{ results: Record<string, number | string | null>[] }>('/api/v1/stats/timeseries' + qs({ ...q, metrics: metric, interval })).then((r) => r.results),
   breakdown: (q: StatsQuery, property: string, metrics: Metric[], limit = 9, page = 1) =>
