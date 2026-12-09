@@ -179,7 +179,7 @@ export const teams = {
 /* ---------- Stats API v1 ---------- */
 export type Metric = 'visitors' | 'visits' | 'pageviews' | 'views_per_visit' | 'bounce_rate' | 'visit_duration' | 'events' | 'conversion_rate' | 'time_on_page' | 'scroll_depth' | 'exit_rate';
 export interface StatsQuery { site_id: string; period: string; date?: string; filters?: string; with_imported?: boolean; auth?: string }
-type Agg = Record<string, { value: number; change?: number | null }>;
+type Agg = Record<string, { value: number; change?: number | null; comparison_value?: number | null }>;
 export type CompareMode = 'previous_period' | 'year_over_year' | 'custom';
 export interface Comparison { mode: CompareMode; from?: string; to?: string; matchDow: boolean }
 /* ---------- Saved segments (CE internal API) ---------- */

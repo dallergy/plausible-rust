@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getPref, setPref } from '../lib/prefs';
 import { sites as sitesApi, stats } from '../lib/api';
-import { fmtNum, fmtPct } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import { Link } from '../lib/router';
-import { ErrorNote, Skeleton } from '../components/ui';
+import { ErrorNote } from '../components/ui';
+import { BAR, DropdownTabButton, ListReport, Loading, NoData, ReportTitle, TabButton, TabWrapper, fmtPctCE, shortNum, type ListCol } from '../components/ce';
 import type { DashCtx } from './Dashboard';
 
 type Tab = 'goals' | 'props' | 'funnels';
@@ -35,57 +35,67 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
   const listRes = tab === 'goals' ? goals : props;
   const rows = listRes.data || [];
   const nameKey = tab === 'goals' ? 'goal' : key;
-  const max = Math.max(1, ...rows.map((r) => Number(r.visitors) || 0));
   const settings = `/${encodeURIComponent(ctx.domain)}/settings/`;
+  const hasRevenue = rows.some((r) => r.total_revenue != null);
+  const cols: ListCol[] = [
+    { key: 'visitors', label: tab === 'goals' ? 'Uniques' : 'Visitors', render: (r) => shortNum(Number(r.visitors) || 0) },
+    { key: 'events', label: tab === 'goals' ? 'Total' : 'Events', render: (r) => shortNum(Number(r.events) || 0), hiddenOnMobile: true },
+    ...(hasRevenue ? [{ key: 'total_revenue', label: 'Revenue', render: (r: Record<string, unknown>) => r.total_revenue == null ? '-' : String(r.total_revenue), hiddenOnMobile: true }] : []),
+    { key: 'conversion_rate', label: 'CR', render: (r) => fmtPctCE(Number(r.conversion_rate)) },
+  ];
+  const title = tab === 'goals' ? 'Goal conversions' : tab === 'props' ? 'Custom properties' : (funnels.data?.find((f) => f.id === fid)?.name || 'Funnels');
 
-  return <section class="card conv" aria-label="Conversions" style={{ padding: 16 }}>
-    <div class="row-flex" style={{ marginBottom: 12 }}>
-      <h2 class="display" style={{ margin: '0 8px 0 4px', fontSize: 15, fontWeight: 600 }}>{tab === 'goals' ? 'Goal conversions' : tab === 'props' ? 'Custom properties' : 'Funnels'}</h2>
-      {tab === 'props' && (propKeys.data?.length ?? 0) > 0 && <select class="select" aria-label="Property" value={key} onChange={(e) => setProp((e.target as HTMLSelectElement).value)} style={{ height: 28, width: 'auto', padding: '0 8px', fontSize: 12.5 }}>{propKeys.data!.map((k) => <option key={k}>{k}</option>)}</select>}
-      {tab === 'funnels' && (funnels.data?.length ?? 0) > 0 && <select class="select" aria-label="Funnel" value={String(fid)} onChange={(e) => setFunnelId(Number((e.target as HTMLSelectElement).value))} style={{ height: 28, width: 'auto', padding: '0 8px', fontSize: 12.5 }}>{funnels.data!.map((f) => <option key={f.id} value={String(f.id)}>{f.name}</option>)}</select>}
-      <div class="spacer" />
-      <div class="tabs" role="tablist" aria-label="Conversions">
-        {([['goals', 'Goals'], ['props', 'Properties'], ['funnels', 'Funnels']] as [Tab, string][]).map(([t, l]) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{l}</button>)}
+  return <div class="items-start justify-between block w-full mt-6 md:flex relative">
+    <div class="w-full p-4 bg-white rounded-md shadow-sm dark:bg-gray-900">
+      <div class="flex justify-between w-full">
+        <div class="flex gap-x-1"><ReportTitle>{title + (ctx.range === 'realtime' ? ' (last 30min)' : '')}</ReportTitle></div>
+        <TabWrapper>
+          <TabButton active={tab === 'goals'} onClick={() => setTab('goals')}>Goals</TabButton>
+          <TabButton active={tab === 'props'} onClick={() => setTab('props')}>Properties</TabButton>
+          {(funnels.data?.length ?? 0) > 0
+            ? <DropdownTabButton active={tab === 'funnels'} options={funnels.data!.map((f) => ({ label: f.name, selected: tab === 'funnels' && fid === f.id, onClick: () => { setFunnelId(f.id); setTab('funnels'); } }))}>Funnels</DropdownTabButton>
+            : <TabButton active={tab === 'funnels'} onClick={() => setTab('funnels')}>Funnels</TabButton>}
+        </TabWrapper>
       </div>
+
+      {tab === 'props' && (propKeys.data?.length ?? 0) > 0 && <div class="w-full mt-4" style={{ minHeight: 40 }}>
+        <select aria-label="Property" value={key} onChange={(e) => setProp((e.target as HTMLSelectElement).value)}
+          class="pl-2 pr-8 py-1 bg-transparent dark:text-gray-300 rounded-md shadow-sm border border-gray-300 dark:bg-gray-750 dark:border-gray-750 text-sm w-full">
+          {propKeys.data!.map((k) => <option key={k}>{k}</option>)}</select>
+      </div>}
+
+      {tab !== 'funnels' && (
+        tab === 'props' && propKeys.data && propKeys.data.length === 0 ? <Empty text="No custom properties found." link={ctx.shared ? undefined : settings + 'properties'} linkText="Add a property" />
+          : listRes.error ? <NoData><ErrorNote error={listRes.error} /></NoData>
+          : listRes.loading && !listRes.data ? <Loading />
+          : rows.length === 0 ? <Empty text={tab === 'goals' ? 'No data yet' : 'No data yet'} link={tab === 'goals' && !ctx.shared ? settings + 'goals' : undefined} linkText="Set up goals" />
+          : <ListReport keyLabel={tab === 'goals' ? 'Goal' : key} rows={rows} cols={cols} color={BAR.behaviours} colMinWidth={90}
+              name={(r) => String(r[nameKey] ?? '(none)')}
+              onPick={(r) => ctx.addFilter({ key: tab === 'goals' ? 'event:goal' : 'event:props:' + key, op: '==', value: String(r[nameKey] ?? '') })} />)}
+
+      {tab === 'funnels' && <>
+        {funnels.data && funnels.data.length === 0 ? <Empty text="No funnels yet. A funnel shows where visitors drop off between goals." link={ctx.shared ? undefined : settings + 'funnels'} linkText="Create a funnel" />
+          : funnel.error ? <NoData><ErrorNote error={funnel.error} /></NoData>
+          : !funnel.data ? <Loading />
+          : <Funnel steps={funnel.data.steps} />}
+      </>}
     </div>
+  </div>;
+}
 
-    {tab !== 'funnels' && <>
-      <ErrorNote error={listRes.error} />
-      {tab === 'props' && propKeys.data && propKeys.data.length === 0 ? <Empty text="No custom properties yet." link={ctx.shared ? undefined : settings + 'properties'} linkText="Add a property" /> :
-        listRes.loading && !listRes.data ? (listRes.error ? null : <Skeleton rows={4} />) : rows.length === 0 ? <Empty text={tab === 'goals' ? 'No goal conversions in this period.' : 'No values in this period.'} link={tab === 'goals' && !ctx.shared ? settings + 'goals' : undefined} linkText="Set up goals" /> :
-        <div style={{ overflowX: 'auto' }}><div class="conv-table">
-          <div class="col-head"><span style={{ flex: 1 }}>{tab === 'goals' ? 'Goal' : key}</span><span style={{ width: 96, textAlign: 'right' }}>Uniques</span><span style={{ width: 96, textAlign: 'right' }}>Total</span>{rows.some((r) => r.total_revenue != null) && <span style={{ width: 110, textAlign: 'right' }}>Revenue</span>}<span style={{ width: 72, textAlign: 'right' }}>CR</span></div>
-          {rows.map((r, i) => <button key={i} class="bar-row" style={{ height: 40 }} onClick={() => ctx.addFilter({ key: tab === 'goals' ? 'event:goal' : 'event:props:' + key, op: '==', value: String(r[nameKey] ?? '') })}>
-            <span class="fill" style={{ width: ((Number(r.visitors) || 0) / max) * 100 + '%' }} />
-            <span class="name">{String(r[nameKey] ?? '(none)')}</span>
-            <span class="num" style={{ width: 96, textAlign: 'right', fontWeight: 500 }}>{fmtNum(Number(r.visitors))}</span>
-            <span class="num" style={{ width: 96, textAlign: 'right', color: 'var(--ink2)' }}>{fmtNum(Number(r.events))}</span>
-            {rows.some((x) => x.total_revenue != null) && <span class="num" style={{ width: 110, textAlign: 'right', color: 'var(--ink2)' }}>{r.total_revenue == null ? '—' : String(r.total_revenue)}</span>}
-            <span class="num" style={{ width: 72, textAlign: 'right', color: 'var(--muted)' }}>{fmtPct(Number(r.conversion_rate), 1)}</span>
-          </button>)}
-        </div></div>}
-    </>}
-
-    {tab === 'funnels' && <>
-      <ErrorNote error={funnel.error} />
-      {funnels.data && funnels.data.length === 0 ? <Empty text="No funnels yet. A funnel shows where visitors drop off between goals." link={ctx.shared ? undefined : settings + 'funnels'} linkText="Create a funnel" /> :
-        !funnel.data ? (funnel.error ? null : <Skeleton h={180} />) :
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
-          {funnel.data.steps.map((s, i) => {
-            const first = funnel.data!.steps[0].visitors || 1;
-            return <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, border: '1px solid var(--line2)', borderRadius: 12 }}>
-              <div class="muted" style={{ fontSize: 12, fontWeight: 500 }}>Step {i + 1}</div>
-              <div style={{ fontWeight: 600, minHeight: 40 }}>{s.name}</div>
-              <div style={{ height: 120, display: 'flex', alignItems: 'flex-end', background: 'var(--line2)', borderRadius: 8, overflow: 'hidden' }}><div style={{ width: '100%', height: Math.max(2, (s.visitors / first) * 100) + '%', background: 'var(--accent)', borderRadius: '4px 4px 0 0' }} /></div>
-              <div class="num" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><span class="display" style={{ fontSize: 20, fontWeight: 600 }}>{fmtNum(s.visitors)}</span><span style={{ color: 'var(--ink2)', fontWeight: 500 }}>{fmtPct(s.conversion_rate, 1)}</span></div>
-              <div class="num muted" style={{ fontSize: 12.5 }}>{i === 0 ? 'Entered funnel' : `Dropoff ${fmtPct(s.dropoff_percentage, 1)} (${fmtNum(s.dropoff)})`}</div>
-            </div>;
-          })}
-        </div>}
-    </>}
-  </section>;
+/** CE's funnel: one bar per step, the visitors who got there, and the dropoff from the step before. */
+function Funnel({ steps }: { steps: { name: string; visitors: number; conversion_rate: number; dropoff: number; dropoff_percentage: number }[] }) {
+  const first = steps[0]?.visitors || 1;
+  return <div class="mt-6 grid gap-4" style={{ gridTemplateColumns: `repeat(${Math.max(1, steps.length)}, minmax(0, 1fr))` }}>
+    {steps.map((s, i) => <div key={i} class="flex flex-col gap-2 min-w-0">
+      <div class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide truncate" title={s.name}>{s.name}</div>
+      <div class="h-60 flex items-end rounded-sm bg-gray-100 dark:bg-gray-800 overflow-hidden"><div class="w-full rounded-t-sm" style={{ height: Math.max(1, (s.visitors / first) * 100) + '%', background: 'rgb(101,116,205)' }} /></div>
+      <div class="flex justify-between items-baseline"><span class="font-bold text-lg dark:text-gray-100">{shortNum(s.visitors)}</span><span class="text-sm font-medium text-gray-700 dark:text-gray-300">{fmtPctCE(s.conversion_rate)}</span></div>
+      <div class="text-xs text-gray-500 dark:text-gray-400">{i === 0 ? 'Entered the funnel' : `Dropoff ${fmtPctCE(s.dropoff_percentage)} (${shortNum(s.dropoff)})`}</div>
+    </div>)}
+  </div>;
 }
 
 function Empty({ text, link, linkText }: { text: string; link?: string; linkText: string }) {
-  return <div class="empty">{text}{link && <> <Link href={link}>{linkText}</Link></>}</div>;
+  return <NoData>{text}{link && <div class="mt-2 text-sm"><Link class="text-indigo-600 dark:text-indigo-400 hover:underline" href={link}>{linkText}</Link></div>}</NoData>;
 }

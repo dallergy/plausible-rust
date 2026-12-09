@@ -1,25 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import { Fragment, type ComponentChildren } from 'preact';
+import { ChevronDownIcon, XMarkIcon } from '@heroicons/react/20/solid';
+import { MagnifyingGlassIcon, ArrowLeftIcon, BarsArrowUpIcon, ChartBarIcon, Cog8ToothIcon, PresentationChartLineIcon } from '@heroicons/react/24/outline';
 import { segments as segmentsApi, share, sites as sitesApi, stats, type Comparison, type CompareMode, type Segment, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
-import { useInterval, useNarrow, useOutsideClose, useResource } from '../lib/hooks';
+import { useInterval, useOutsideClose, useResource } from '../lib/hooks';
 import { DIMENSIONS, dimLabel, filtersParam, parseFilters, nowIn, type Filter } from '../lib/query';
 import { DEFAULT_PERIOD, INTERVAL_LABEL, PERIODS, PERIOD_GROUPS, PERIOD_ITEMS, defaultInterval, intervalsFor, isActive, periodTitle, shiftDate, todayIso, type Period } from '../lib/periods';
 import { getPref, setPref } from '../lib/prefs';
 import { WorldMap } from '../components/WorldMap';
 import { Chart, type Point } from '../components/Chart';
-import { Dialog, ErrorNote, Logo, Field, Icon, Skeleton, Switch, TopBar, toast } from '../components/ui';
+import { Dialog, ErrorNote, Logo, Field, Icon, Skeleton, TopBar, Footer, toast } from '../components/ui';
+import { BAR, BrowserIcon, ChangeArrow, DateMenuChevron, DropdownTabButton, Flag, KeybindHint, ListReport, Loading, MenuSeparator, MoreLink, NoData, OsIcon, ReportTitle, ScreenIcon, SourceFavicon, graphDate, durationCE, fmtPctCE, shortNum, TabButton, TabWrapper, cx, datemenuButton, popover, reportCard, usePopover, type ListCol } from '../components/ce';
 import { Conversions } from './Conversions';
 
-interface MetricDef { key: Metric; label: string; fmt: (v: number) => string; lowerIsBetter?: boolean }
+interface MetricDef { key: Metric; label: string; fmt: (v: number) => string; short: (v: number) => string; lowerIsBetter?: boolean }
+// CE's top stats: names, and its short (top stat, y axis) and long (tooltip) formatters.
 export const METRICS: MetricDef[] = [
-  { key: 'visitors', label: 'Unique visitors', fmt: fmtNum },
-  { key: 'visits', label: 'Total visits', fmt: fmtNum },
-  { key: 'pageviews', label: 'Pageviews', fmt: fmtNum },
-  { key: 'views_per_visit', label: 'Views per visit', fmt: (v) => v.toFixed(2) },
-  { key: 'bounce_rate', label: 'Bounce rate', fmt: (v) => fmtPct(v), lowerIsBetter: true },
-  { key: 'visit_duration', label: 'Visit duration', fmt: fmtDuration },
+  { key: 'visitors', label: 'Unique visitors', fmt: fmtNum, short: shortNum },
+  { key: 'visits', label: 'Total visits', fmt: fmtNum, short: shortNum },
+  { key: 'pageviews', label: 'Total pageviews', fmt: fmtNum, short: shortNum },
+  { key: 'views_per_visit', label: 'Views per visit', fmt: (v) => String(Math.round(v * 100) / 100), short: (v) => String(Math.round(v * 100) / 100) },
+  { key: 'bounce_rate', label: 'Bounce rate', fmt: fmtPctCE, short: fmtPctCE, lowerIsBetter: true },
+  { key: 'visit_duration', label: 'Visit duration', fmt: durationCE, short: durationCE },
 ];
 
 export interface DashCtx { domain: string; q: StatsQuery; range: Period; filters: Filter[]; canEdit: boolean; segments: Segment[]; refreshSegments: () => void; addFilter: (f: Filter, label?: string) => void; total: number; shared: boolean }
@@ -55,6 +59,9 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const interval = urlIv && ivs.includes(urlIv) ? urlIv : storedIv && ivs.includes(storedIv) ? storedIv : ivs.includes(defaultInterval(range, date)) ? defaultInterval(range, date) : ivs[0];
   const [metric, setMetricState] = useState<Metric>(() => { const m = getPref('metric', domain) as Metric | null; return m && METRICS.some((x) => x.key === m) ? m : 'visitors'; });
   const setMetric = (m: Metric) => { setMetricState(m); setPref('metric', domain, m); };
+  // Optional bar chart (not in CE), remembered per site like the other graph choices.
+  const [graphBars, setGraphBarsState] = useState(() => getPref('graph_type', domain) === 'bar');
+  const setGraphBars = (b: boolean) => { setGraphBarsState(b); setPref('graph_type', domain, b ? 'bar' : 'line'); };
   // Remember what the URL says, like CE's useSaveTimePreferencesToStorage.
   useEffect(() => { if (urlPeriod && PERIODS.includes(urlPeriod) && urlPeriod !== 'custom' && urlPeriod !== 'realtime') setPref('period', domain, urlPeriod); }, [urlPeriod, domain]);
   useEffect(() => { const c = search.get('compare'); if (c && c !== 'custom' && ['off', 'previous_period', 'year_over_year'].includes(c)) setPref('comparison_mode', domain, c); }, [search.get('compare'), domain]);
@@ -80,7 +87,8 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const qKey = JSON.stringify(q);
 
   const cmpKey = JSON.stringify(cmp);
-  const aggRes = useResource(() => stats.aggregate(q, METRICS.map((m) => m.key), cmp), [qKey, cmpKey]);
+  // CE always shows the change against the previous period under each top stat.
+  const aggRes = useResource(() => stats.aggregate(q, METRICS.map((m) => m.key), cmp ?? (canCompare ? { mode: 'previous_period', matchDow } : null)), [qKey, cmpKey]);
   const agg = { ...aggRes, data: aggRes.data?.results };
   // The server says which window it compared against; the dashed line uses the same one.
   const cmpWin = compare ? aggRes.data?.comparison : null;
@@ -90,18 +98,31 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const importedSkipped = !!curRes.data?.warning;
   const prevSeries = useResource(() => cmpWin ? stats.timeseries({ ...q, period: 'custom', date: `${cmpWin.from},${cmpWin.to}` }, metric, interval).catch(() => []) : Promise.resolve([]),
     [qKey, metric, interval, cmpWin?.from, cmpWin?.to]);
+  const isRealtime = range === 'realtime';
   const series = useMemo((): { data?: Point[]; error?: Error | null } => {
     const cur = curSeries.data; if (!cur) return { error: curSeries.error };
     const prev = compare ? prevSeries.data || [] : [];
-    const style = interval === 'month' ? 'month' : interval === 'hour' || interval === 'minute' ? (range === 'day' || range === 'realtime' ? 'minute' : 'hour') : 'day';
     const now = nowIn(tz);
-    return { data: cur.map((r, i) => ({
-      label: (interval === 'week' ? 'Week of ' : '') + fmtDate(String(r.date), style as 'day'),
-      // Buckets that start in the future have no data yet: leave a gap instead of a drop to zero.
-      value: r[metric] == null || String(r.date) > now ? null : Number(r[metric]),
-      prev: prev[i] && prev[i][metric] != null ? Number(prev[i][metric]) : null,
-      prevLabel: prev[i] ? (interval === 'week' ? 'Week of ' : '') + fmtDate(String(prev[i].date), style as 'day') : '',
-    })) };
+    const iv = interval === 'date' ? 'day' : interval;
+    const multiYear = cur.length > 1 && String(cur[0].date).slice(0, 4) !== String(cur[cur.length - 1].date).slice(0, 4);
+    // Hourly buckets over several days carry the day too, as CE does.
+    const tick = (d: string) => iv === 'hour' && range !== 'day' ? `${graphDate(d, 'day', false)}, ${graphDate(d, 'hour', false)}` : graphDate(d, iv, false, false, multiYear);
+    const label = (d: string, partial: boolean) => iv === 'hour' && range !== 'day' ? `${graphDate(d, 'day', true)}, ${graphDate(d, 'hour', true)}` : graphDate(d, iv, true, partial, multiYear);
+    // Periods that run up to now (CE's present_index): today, this month/year, the rolling month ranges.
+    const containsNow = ((range === 'day' || range === 'month' || range === 'year') && (!date || date >= today.slice(0, range === 'day' ? 10 : range === 'month' ? 7 : 4))) || range === '6mo' || range === '12mo' || range === 'all';
+    return { data: cur.map((r, i) => {
+      const d = String(r.date);
+      // The bucket that contains "now" is still filling up: CE draws it dashed.
+      const next = cur[i + 1] ? String(cur[i + 1].date) : null;
+      const partial = containsNow && d <= now && (!next || next > now);
+      return {
+        label: label(d, partial), tick: tick(d), partial,
+        // Buckets that start in the future have no data yet: leave a gap instead of a drop to zero.
+        value: r[metric] == null || d > now ? null : Number(r[metric]),
+        prev: prev[i] && prev[i][metric] != null ? Number(prev[i][metric]) : null,
+        prevLabel: prev[i] ? label(String(prev[i].date), false) : '',
+      };
+    }) };
   }, [curRes.data, curRes.error, prevSeries.data, compare]);
   const [cmpCustomOpen, setCmpCustomOpen] = useState(false);
   const cmpCtl: CompareCtl = { enabled: compare, mode: cmpMode, matchDow, label: cmpLabel, can: canCompare,
@@ -124,7 +145,6 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const segName = (id: string) => (segs.data || []).find((x) => String(x.id) === id)?.name || `#${id}`;
   const rangeTitle = periodTitle(range, date, today);
   const [customOpen, setCustomOpen] = useState(false);
-  const narrow = useNarrow();
   // CE's keyboard shortcuts: period letters, ← → to step, X compare, C custom range, I interval, Esc clears filters.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -146,100 +166,174 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   });
   if (shared && site.data?.password_required) return <Unlock domain={domain} slug={site.data.slug || ''} onDone={site.refresh} />;
 
-  return <>
-    <TopBar initials={shared ? undefined : initials}>
-      {shared ? <span style={{ fontWeight: 600 }}>{domain}</span> : <SiteSwitcher domain={domain} />}
-      <button class="btn btn-ghost live-btn" onClick={() => setParam({ period: 'realtime', date: null, interval: null })} title="Show realtime" aria-label={`${live ?? 0} current visitors, show realtime`}>
-        <span class="live-dot" /><span class="num"><strong style={{ color: 'var(--ink)', fontWeight: 600 }}>{live ?? '–'}</strong><span class="lbl"> current visitors</span></span>
-      </button>
-      {!shared && site.data && site.data.role !== 'viewer' && <Link class="btn btn-ghost icon-sm" href={`/${encodeURIComponent(domain)}/settings/general`} aria-label="Site settings"><Icon name="gear" /><span class="lbl">Settings</span></Link>}
-    </TopBar>
-    <main class="page">
-      <ErrorNote error={site.error} />
-      <div class="row-flex dash-controls" style={{ position: 'relative' }}>
-        <FilterMenu ctx={ctx} />
-        {filters.map((f, i) => <span class="chip" key={i}>{f.key === 'segment' ? <>Segment <strong style={{ fontWeight: 600 }}>{f.value.split('|').map(segName).join(', ')}</strong></> : <>{dimLabel(f.key)} {f.op === '==' ? 'is' : 'is not'} {f.key === 'visit:country' ? countryName(f.value) : f.value}</>}
-          <button aria-label={`Remove filter ${dimLabel(f.key)}`} onClick={() => removeFilter(i)}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
-        {filters.length > 1 && <button class="link-btn" style={{ color: 'var(--muted)' }} onClick={() => setParam({ f: null })}>Clear all</button>}
-        <div class="spacer" />
-        {compare && <CompareMenu c={cmpCtl} />}
-        {site.data?.has_imported_data && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
-          <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
-        {(range === 'day' || range === 'month' || range === 'year') && <div class="seg" role="group" aria-label="Step period">
-          <button aria-label="Previous period" title="Previous (←)" onClick={() => shift(-1)}><span style={{ display: 'inline-flex', transform: 'rotate(90deg)' }}><Icon name="chevron" size={15} /></span></button>
-          <button aria-label="Next period" title="Next (→)" disabled={shiftDate(range, date, 1, today) === null} onClick={() => shift(1)}><span style={{ display: 'inline-flex', transform: 'rotate(-90deg)' }}><Icon name="chevron" size={15} /></span></button>
-        </div>}
-        <PeriodMenu range={range} date={date} today={today} title={rangeTitle} cmp={cmpCtl} narrow={narrow}
-          onPick={choose} onCustom={() => setCustomOpen(true)}
-          imported={site.data?.has_imported_data ? withImported : undefined} onImported={() => setParam({ imported: withImported ? 'off' : null })} />
-      </div>
-      {cmpCustomOpen && <CustomRange title="Compare with" initial={cmpFrom && cmpTo ? [cmpFrom, cmpTo] : undefined} onClose={() => setCmpCustomOpen(false)} onApply={(a, b) => { setCmpCustomOpen(false); setParam({ compare: 'custom', compare_from: a, compare_to: b }); }} />}
-      {customOpen && <CustomRange initial={custom} onClose={() => setCustomOpen(false)} onApply={(a, b) => { setCustomOpen(false); setParam({ period: 'custom', date: `${a},${b}`, interval: null }); }} />}
+  const filterText = (f: Filter) => f.key === 'segment' ? <>Segment <b>{f.value.split('|').map(segName).join(', ')}</b></>
+    : <>{dimLabel(f.key)} {f.op === '==' ? 'is' : 'is not'} <b>{f.key === 'visit:country' ? countryName(f.value) : f.value}</b></>;
+  return <div class="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-950">
+    <TopBar initials={shared ? undefined : initials} />
+    <main class="flex-1">
+      <div class="container print:max-w-full">
+        <div class="pt-6" />
+        <ErrorNote error={site.error} />
+        <div class="mb-16">
+          <StickyBar>
+            <div class="flex items-center w-full gap-x-2">
+              <div class="flex items-center gap-x-4 shrink-0">
+                {shared ? <span class="flex items-center h-9 font-bold dark:text-gray-100"><SourceFavicon name={domain} class="block h-4 w-4 mx-1" />{domain}</span> : <SiteSwitcher domain={domain} />}
+                {!isRealtime && filters.length === 0 && live != null && <button onClick={() => setParam({ period: 'realtime', date: null, interval: null })} title="Click to view realtime dashboard"
+                  class="h-9 flex items-center text-xs md:text-sm font-bold text-gray-500 dark:text-gray-300">
+                  <svg class="inline-block w-2 mr-1 text-green-500 fill-current" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="8" /></svg>
+                  <div class="inline-block">{live}<span class="hidden lg:inline"> current visitor{live === 1 ? '' : 's'}</span></div>
+                </button>}
+              </div>
+              <div class="flex w-full min-w-0 overflow-hidden">
+                <div class="flex flex-row p-1 gap-x-2 min-w-0 -m-1 overflow-x-auto [scrollbar-width:none]">
+                  {filters.map((f, i) => <div key={i} class="flex h-9 shadow rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-sm items-center shrink-0">
+                    <span class="flex w-full h-full items-center py-2 pl-3"><span class="inline-block max-w-2xs md:max-w-xs truncate">{filterText(f)}</span></span>
+                    <button title="Remove filter" aria-label={`Remove filter ${dimLabel(f.key)}`} class="flex items-center h-full px-2 mr-1 cursor-pointer hover:text-indigo-700 dark:hover:text-indigo-500" onClick={() => removeFilter(i)}><XMarkIcon className="w-4 h-4" /></button>
+                  </div>)}
+                  {filters.length > 1 && <button class="flex h-9 items-center px-3 text-sm font-medium text-gray-500 hover:text-indigo-700 dark:text-gray-400 dark:hover:text-indigo-500 shrink-0" onClick={() => setParam({ f: null })}>Clear all</button>}
+                </div>
+              </div>
+              <div class="flex gap-x-2 md:gap-x-4 shrink-0">
+                <FilterMenu ctx={ctx} />
+                <div class="flex shrink-0">
+                  {(range === 'day' || range === 'month' || range === 'year') && <MovePeriodArrows class={compare ? 'hidden md:flex' : ''} canBack={shiftDate(range, date, -1, today) !== null} canFwd={shiftDate(range, date, 1, today) !== null} onShift={shift} />}
+                  <PeriodMenu range={range} date={date} today={today} title={rangeTitle} cmp={cmpCtl} onPick={choose} onCustom={() => setCustomOpen(true)} />
+                  {compare && <><div class="my-auto px-1 text-sm font-medium text-gray-800 dark:text-gray-200"><span class="px-1">vs.</span></div><CompareMenu c={cmpCtl} /></>}
+                </div>
+              </div>
+            </div>
+          </StickyBar>
+          {cmpCustomOpen && <CustomRange title="Compare with" initial={cmpFrom && cmpTo ? [cmpFrom, cmpTo] : undefined} onClose={() => setCmpCustomOpen(false)} onApply={(a, b) => { setCmpCustomOpen(false); setParam({ compare: 'custom', compare_from: a, compare_to: b }); }} />}
+          {customOpen && <CustomRange initial={custom} onClose={() => setCustomOpen(false)} onApply={(a, b) => { setCustomOpen(false); setParam({ period: 'custom', date: `${a},${b}`, interval: null }); }} />}
 
-      <section class="card" aria-label="Overview" style={{ overflow: 'hidden' }}>
-        <div class="kpi-grid">
-          {METRICS.map((d) => {
-            const v = agg.data?.[d.key]; const ch = v?.change; const good = ch != null && (d.lowerIsBetter ? ch < 0 : ch > 0);
-            return <button key={d.key} aria-pressed={metric === d.key} onClick={() => setMetric(d.key)} class="kpi"
-              >
-              <span class="kpi-label">{d.label}</span>
-              {agg.loading && !agg.data ? <span class="skeleton" style={{ height: 30, width: 90 }} /> :
-                <span class="num display kpi-val">{v ? d.fmt(Number(v.value)) : '—'}</span>}
-              {compare && <span class="num kpi-ch" style={{ color: ch == null ? 'var(--muted)' : ch === 0 ? 'var(--muted)' : good ? 'var(--good)' : 'var(--bad)' }}>
-                {ch == null ? 'No previous data' : <>{`${ch > 0 ? '↑' : ch < 0 ? '↓' : ''} ${Math.abs(ch).toFixed(d.key === 'bounce_rate' ? 0 : 1)}${d.key === 'bounce_rate' ? ' pts' : '%'}`} <span class="lbl" style={{ color: 'var(--muted)', fontWeight: 400 }}>vs prev.</span></>}</span>}
-              <span class="kpi-bar" style={{ background: metric === d.key ? 'var(--accent)' : 'transparent' }} />
-            </button>;
-          })}
-        </div>
-        <div class="chart-box">
-          <div class="row-flex" style={{ gap: 12, marginBottom: 14 }}>
-            <strong style={{ fontWeight: 600 }}>{m.label}</strong><span class="muted">{rangeTitle}</span>
-            <div class="spacer" />
-            <span class="hide-sm" style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12.5, color: 'var(--ink2)' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 2, borderRadius: 2, background: 'var(--accent)' }} />This period</span>
-              {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />{cmpLabel}</span>}
-            </span>
-            <a class="btn btn-ghost btn-icon hide-sm" href={`/${encodeURIComponent(domain)}/export${qsOf({ period: q.period, date: q.date, filters: q.filters, with_imported: q.with_imported ? 'true' : undefined, auth: q.auth })}`} download aria-label="Download CSV export" title="Download CSV export"><Icon name="download" size={15} /></a>
-            {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval" title="Interval (I)">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setInterval_(iv)}>{INTERVAL_LABEL[iv]}</button>)}</div>}
+          {/* stats/graph/visitor-graph.js */}
+          <div class="relative w-full mt-2 bg-white rounded-md shadow dark:bg-gray-900">
+            <div class="flex flex-wrap">
+              {METRICS.map((d, index) => {
+                const v = agg.data?.[d.key]; const ch = v?.change; const selected = metric === d.key;
+                const name = isRealtime && d.key === 'visitors' ? 'Unique visitors (last 30 min)' : isRealtime && d.key === 'pageviews' ? 'Pageviews (last 30 min)' : d.label;
+                const [main, extra] = name.split(/(\(.+\))/g);
+                return <button key={d.key} onClick={() => setMetric(d.key)} aria-pressed={selected}
+                  class={cx('px-4 md:px-6 w-1/2 my-4 lg:w-auto group select-none cursor-pointer text-left', index > 0 && 'lg:border-l border-gray-300 dark:border-gray-700', index % 2 === 0 && 'border-r lg:border-r-0')}>
+                  <div class={cx('text-xs font-bold tracking-wide text-gray-500 uppercase dark:text-gray-400 whitespace-nowrap flex w-fit border-b',
+                    selected ? 'text-indigo-600 dark:text-indigo-500 border-indigo-600 dark:border-indigo-500' : 'group-hover:text-indigo-700 dark:group-hover:text-indigo-500 border-transparent')}>
+                    {main}{extra && <span class="hidden sm:inline-block ml-1">{extra}</span>}
+                  </div>
+                  <div class="my-1 space-y-2">
+                    <div>
+                      <span class="flex items-center justify-between whitespace-nowrap">
+                        <p class="font-bold text-xl dark:text-gray-100 m-0">{agg.loading && !agg.data ? '…' : v ? d.short(Number(v.value)) : '-'}</p>
+                        {!compare && ch != null && !isRealtime && <ChangeArrow change={ch} invert={d.lowerIsBetter} class="pl-2 text-xs dark:text-gray-100" suffix={d.key === 'bounce_rate' ? '' : '%'} />}
+                      </span>
+                      {compare && <p class="text-xs dark:text-gray-100 m-0">{rangeTitle}</p>}
+                    </div>
+                    {compare && <div>
+                      <p class="font-bold text-xl text-gray-500 dark:text-gray-400 m-0">{v?.comparison_value != null ? d.short(Number(v.comparison_value)) : '-'}</p>
+                      <p class="text-xs text-gray-500 dark:text-gray-400 m-0">{cmpWin ? `${fmtDate(cmpWin.from, 'day')} - ${fmtDate(cmpWin.to, 'day')}` : cmpLabel}</p>
+                    </div>}
+                  </div>
+                </button>;
+              })}
+            </div>
+            <div class="relative px-2">
+              <div class="absolute right-4 -top-8 py-1 flex items-center gap-x-4">
+                {importedSkipped && <span title="Interval is too short to graph imported data" class="text-gray-500 dark:text-gray-400"><Icon name="info" size={16} /></span>}
+                {!isRealtime && <a href={`/${encodeURIComponent(domain)}/export${qsOf({ period: q.period, date: q.date, filters: q.filters, with_imported: q.with_imported ? 'true' : undefined, auth: q.auth })}`} download title="Click to export stats" aria-label="Export stats"
+                  class="text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-600"><svg class="feather block h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></a>}
+                {site.data?.has_imported_data && !isRealtime && <button onClick={() => setParam({ imported: withImported ? 'off' : null })} title={withImported ? 'Stop showing imported data' : 'Show imported data'} aria-pressed={withImported}
+                  class={cx('flex items-center justify-center', withImported ? 'text-gray-700 dark:text-gray-300' : 'text-gray-400 dark:text-gray-600')}><BarsArrowUpIcon className="size-4" /></button>}
+                <button onClick={() => setGraphBars(!graphBars)} title={graphBars ? 'Show as a line graph' : 'Show as a bar chart'} aria-pressed={graphBars}
+                  class={cx('flex items-center justify-center hover:text-indigo-600', graphBars ? 'text-indigo-600 dark:text-indigo-500' : 'text-gray-700 dark:text-gray-300')}>
+                  {graphBars ? <PresentationChartLineIcon className="size-4" /> : <ChartBarIcon className="size-4" />}</button>
+                {ivs.length > 1 && <IntervalPicker ivs={ivs} interval={interval} onPick={setInterval_} />}
+              </div>
+              <ErrorNote error={series.error || agg.error} />
+              {series.data ? <Chart points={series.data} fmt={m.fmt} short={m.short} metricLabel={m.label} compare={compare} bars={graphBars} lowerIsBetter={m.lowerIsBetter}
+                onPick={interval === 'date' || interval === 'month' ? (i) => { const r = curRes.data?.results[i]; if (r) choose(interval === 'month' ? 'month' : 'day', String(r.date).slice(0, 10)); } : undefined} />
+                : <div class="relative h-96 w-full flex items-center justify-center"><div class="loading"><div /></div></div>}
+            </div>
           </div>
-          <ErrorNote error={series.error || agg.error} />
-          {importedSkipped && <div class="muted" role="note" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 10 }}>
-            <Icon name="info" size={14} />
-            <span>The totals above include imported data, but imported data is stored per day, so it can't be drawn on an hourly graph.</span>
-            {ivs.includes('date') ? <button class="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => setInterval_('date')}>Show by day</button>
-              : range === 'day' ? <button class="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => setParam({ period: '7d', date: null, interval: null })}>See the last 7 days</button> : null}
-          </div>}
-          {series.data ? <Chart points={series.data} fmt={m.fmt} label={`${m.label}, ${rangeTitle}`} compare={compare} lowerIsBetter={m.lowerIsBetter} height={narrow ? 190 : 260} /> : <div class="skeleton" style={{ height: narrow ? 190 : 260 }} />}
-        </div>
-      </section>
 
-      <div class="grid-panels">
-        <Panel ctx={ctx} title="Sources" store="sourceTab" tabs={[['visit:channel', 'Channels', 'Channel'], ['visit:source', 'Sources', 'Source'], ['utm', 'Campaigns', 'Campaign']]} resolve={resolveSources} />
-        <Panel ctx={ctx} title="Pages" store="pageTab" tabs={[['event:page', 'Top pages', 'Page'], ['visit:entry_page', 'Entry pages', 'Entry page'], ['visit:exit_page', 'Exit pages', 'Exit page']]} />
-        <Locations ctx={ctx} />
-        <Panel ctx={ctx} title="Devices" store="deviceTab" tabs={[['visit:browser', 'Browsers', 'Browser'], ['visit:os', 'Operating systems', 'OS'], ['visit:device', 'Screen sizes', 'Screen size']]} resolve={resolveDevices} />
+          <div class="w-full md:flex">
+            <Panel ctx={ctx} store="sourceTab" color={BAR.sources} resolve={resolveSources}
+              tabs={[['visit:channel', 'Channels', 'Channel', 'Top channels'], ['visit:source', 'Sources', 'Source', 'Top sources'], ['utm', 'Campaigns', 'Campaign', 'UTM campaigns']]} />
+            <Panel ctx={ctx} store="pageTab" color={BAR.pages}
+              tabs={[['event:page', 'Top pages', 'Page', 'Top pages'], ['visit:entry_page', 'Entry pages', 'Entry page', 'Entry pages'], ['visit:exit_page', 'Exit pages', 'Exit page', 'Exit pages']]} />
+          </div>
+          <div class="w-full md:flex">
+            <Locations ctx={ctx} />
+            <Panel ctx={ctx} store="deviceTab" color={BAR.devices} resolve={resolveDevices} title="Devices"
+              tabs={[['visit:browser', 'Browser', 'Browser', 'Devices'], ['visit:os', 'OS', 'Operating system', 'Devices'], ['visit:device', 'Size', 'Screen size', 'Devices']]} />
+          </div>
+          <Conversions ctx={ctx} />
+        </div>
       </div>
-      <Conversions ctx={ctx} />
-      <footer class="row-flex muted" style={{ justifyContent: 'space-between', fontSize: 12.5, padding: '8px 4px 24px' }}>
-        <span>Times in {tz}.</span><span>Self-hosted · Rust + Postgres</span>
-      </footer>
     </main>
+    <Footer />
+  </div>;
+}
+
+/** CE's TopBarStickyWrapper: sticks to the top with a full-width shadow once scrolled past. */
+function StickyBar({ children }: { children: ComponentChildren }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = sentinel.current; if (!el) return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { threshold: 0 });
+    io.observe(el); return () => io.disconnect();
+  }, []);
+  return <>
+    <div id="stats-container-top" ref={sentinel} />
+    <div class={cx('relative top-0 py-2 sm:py-3 z-10', stuck && 'sticky fullwidth-shadow bg-gray-50 dark:bg-gray-950')}>{children}</div>
   </>;
 }
 
-function SiteSwitcher({ domain }: { domain: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutsideClose(open, () => setOpen(false));
-  const list = useResource(() => open ? sitesApi.list() : Promise.resolve(undefined), [open]);
-  return <div ref={ref} style={{ position: 'relative' }}>
-    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ fontWeight: 600 }}>
-      <span aria-hidden="true" class="cc" style={{ background: 'var(--soft)', color: 'var(--accent-ink)', border: 0, width: 18 }}>{domain[0]?.toUpperCase()}</span>{domain}<Icon name="chevron" size={14} stroke={2} />
+function MovePeriodArrows({ canBack, canFwd, onShift, class: c }: { canBack: boolean; canFwd: boolean; onShift: (d: -1 | 1) => void; class?: string }) {
+  const shared = 'flex items-center px-1 sm:px-2 dark:text-gray-100 transition-colors duration-150';
+  const st = (ok: boolean) => ok ? 'hover:bg-gray-100 dark:hover:bg-gray-700' : 'bg-gray-200 dark:bg-gray-850 cursor-not-allowed';
+  const arrow = (dir: 'left' | 'right', ok: boolean) => <svg class={cx('feather size-4', ok ? 'text-gray-700 dark:text-gray-300' : 'text-gray-400 dark:text-gray-600')} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    {dir === 'left' ? <polyline points="15 18 9 12 15 6" /> : <polyline points="9 18 15 12 9 6" />}</svg>;
+  return <div class={cx('flex rounded shadow bg-white mr-2 sm:mr-4 cursor-pointer focus:z-10 dark:bg-gray-750', c)}>
+    <button aria-label="Previous period" title="Previous period (←)" disabled={!canBack} class={cx(shared, 'rounded-l border-gray-300 dark:border-gray-500 focus:z-10', st(canBack))} onClick={() => onShift(-1)}>{arrow('left', canBack)}</button>
+    <button aria-label="Next period" title="Next period (→)" disabled={!canFwd} class={cx(shared, 'rounded-r', st(canFwd))} onClick={() => onShift(1)}>{arrow('right', canFwd)}</button>
+  </div>;
+}
+
+function IntervalPicker({ ivs, interval, onPick }: { ivs: string[]; interval: string; onPick: (iv: string) => void }) {
+  const p = usePopover();
+  return <div ref={p.ref} class="relative inline-block">
+    <button class={cx(popover.toggle.linkLike, 'rounded-sm text-sm flex items-center')} aria-haspopup="menu" aria-expanded={p.open} onClick={p.toggle} title="Interval (I)">
+      {INTERVAL_LABEL[interval]}<ChevronDownIcon className="ml-1 h-4 w-4" aria-hidden="true" />
     </button>
-    {open && <div class="pop" role="menu" style={{ top: 42, left: 0, width: 280 }}>
-      {list.data ? list.data.map((s) => <Link key={s.domain} role="menuitem" class="menu-item" href={`/${encodeURIComponent(s.domain)}`} onClick={() => setOpen(false)} style={{ color: 'var(--ink)', textDecoration: 'none' }}>
-        <span style={{ fontWeight: s.domain === domain ? 600 : 500 }}>{s.domain}</span><span class="muted num" style={{ fontSize: 12 }}>{fmtNum(s.visitors_24h ?? 0)}</span></Link>) : <Skeleton rows={3} h={30} />}
-      <div style={{ borderTop: '1px solid var(--line2)', margin: '6px 0' }} />
-      <Link role="menuitem" class="menu-item" href="/sites" style={{ color: 'var(--ink2)', textDecoration: 'none' }}>All sites</Link>
+    {p.open && <div class={cx(popover.transition.right, 'mt-2')}><div class={cx(popover.panel, 'w-36')} role="menu">
+      {ivs.map((iv) => <button key={iv} role="menuitemradio" aria-checked={iv === interval} data-selected={iv === interval} class={cx(popover.item, 'w-full text-left')} onClick={() => { onPick(iv); p.close(); }}>{INTERVAL_LABEL[iv]}</button>)}
+    </div></div>}
+  </div>;
+}
+
+function SiteSwitcher({ domain }: { domain: string }) {
+  const p = usePopover();
+  const list = useResource(() => p.open ? sitesApi.list() : Promise.resolve(undefined), [p.open]);
+  const linkBtn = 'flex-1 flex items-center justify-center px-3 py-2 text-sm font-medium rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700';
+  return <div ref={p.ref} class="md:relative">
+    <button class="flex items-center rounded h-9 leading-5 font-bold dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800" title={domain} aria-expanded={p.open} aria-haspopup="menu" onClick={p.toggle}>
+      <SourceFavicon name={domain} class="block h-4 w-4 mx-1" />
+      <span class="truncate hidden sm:block sm:mr-1 lg:mr-0">{domain}</span>
+      <ChevronDownIcon className="hidden lg:block h-5 w-5 ml-2 dark:text-gray-100" />
+    </button>
+    {p.open && <div class={cx(popover.transition.fullwidth, 'mt-2 md:w-80 md:right-auto md:origin-top-left')}>
+      <div class={popover.panel} role="menu">
+        <div class="flex">
+          <Link class={linkBtn} href="/sites" onClick={p.close}><ArrowLeftIcon className="size-4 mr-1.5" />All sites</Link>
+          <Link class={linkBtn} href={`/${encodeURIComponent(domain)}/settings/general`} onClick={p.close}><Cog8ToothIcon className="size-4 mr-1.5" />Site settings</Link>
+        </div>
+        <MenuSeparator />
+        {!list.data ? <div class="px-3 py-2"><div class="loading sm"><div /></div></div>
+          : list.data.map((s, i) => <Link key={s.domain} role="menuitem" data-selected={s.domain === domain} class={popover.item} href={`/${encodeURIComponent(s.domain)}`} onClick={p.close}>
+            <SourceFavicon name={s.domain} class="h-4 w-4 block mr-2" /><span class="truncate mr-auto">{s.domain}</span>{i < 9 && <KeybindHint>{i + 1}</KeybindHint>}
+          </Link>)}
+      </div>
     </div>}
   </div>;
 }
@@ -262,8 +356,9 @@ function FilterMenu({ ctx }: { ctx: DashCtx }) {
   const [saving, setSaving] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   return <div ref={ref} style={{ position: 'relative' }}>
-    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}><Icon name="filter" size={15} />Filter</button>
-    {open && <div class="pop" role="menu" style={{ top: 42, left: 0, width: 320, maxHeight: 420, overflowY: 'auto' }}>
+    <button class={cx(popover.toggle.rounded, popover.toggle.ghost, 'justify-center gap-1 px-3')} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)}>
+      <MagnifyingGlassIcon className="block h-4 w-4" /><span class={popover.toggle.truncatedText}>Filter</span></button>
+    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 320, maxHeight: 420, overflowY: 'auto' }}>
       {!ctx.shared && (ctx.segments.length > 0 || ctx.filters.some((f) => f.key !== 'segment')) && <>
         <div class="muted" style={{ padding: '8px 10px 6px', fontSize: 12, fontWeight: 500 }}>Segments</div>
         {ctx.segments.map((sg) => <div key={sg.id} class="menu-item" style={{ paddingRight: 4 }}>
@@ -323,7 +418,7 @@ function FilterDialog({ ctx, dimension, onClose }: { ctx: DashCtx; dimension: st
 
 /* ---------- Report panels ---------- */
 export const propName = (property: string) => property.split(':').pop()!.replace(/^device$/, 'device');
-const UTM = [['visit:utm_campaign', 'Campaign'], ['visit:utm_medium', 'Medium'], ['visit:utm_source', 'Source'], ['visit:utm_content', 'Content'], ['visit:utm_term', 'Term']];
+const UTM = [['visit:utm_medium', 'Medium', 'UTM mediums'], ['visit:utm_source', 'Source', 'UTM sources'], ['visit:utm_campaign', 'Campaign', 'UTM campaigns'], ['visit:utm_content', 'Content', 'UTM contents'], ['visit:utm_term', 'Term', 'UTM terms']];
 
 export function rowName(property: string, r: Record<string, unknown>) {
   const p = propName(property);
@@ -332,7 +427,7 @@ export function rowName(property: string, r: Record<string, unknown>) {
   return String(r[p] ?? '');
 }
 
-type Tab = [string, string, string];
+type Tab = [string, string, string, string];
 const fixedFilter = (ctx: DashCtx, key: string) => ctx.filters.find((f) => f.key === key && f.op === '==' && !f.value.includes('|'));
 /** CE: a single source filter turns the Sources tab into its referrers, or Google search terms. */
 const resolveSources = (tab: string, ctx: DashCtx): [string, string] | null => {
@@ -345,9 +440,10 @@ const resolveDevices = (tab: string, ctx: DashCtx): [string, string] | null =>
   tab === 'visit:browser' && fixedFilter(ctx, 'visit:browser') ? ['visit:browser_version', 'Browser version']
     : tab === 'visit:os' && fixedFilter(ctx, 'visit:os') ? ['visit:os_version', 'OS version'] : null;
 
-function Panel({ ctx, title, tabs, store, resolve, tab: ctlTab, onTab, onPick, before }: {
-  ctx: DashCtx; title: string; tabs: Tab[]; store?: string; resolve?: (tab: string, ctx: DashCtx) => [string, string] | null;
-  tab?: string; onTab?: (t: string) => void; onPick?: (property: string, value: string, label: string) => void; before?: (tab: string, rows: Record<string, string | number | null>[], loading: boolean) => ComponentChildren | null;
+/** One CE report box: title, text tabs, a 9-row list with icons and coloured bars, and DETAILS. */
+function Panel({ ctx, title, tabs, store, resolve, tab: ctlTab, onTab, onPick, before, color, half = true }: {
+  ctx: DashCtx; title?: string; tabs: Tab[]; store?: string; resolve?: (tab: string, ctx: DashCtx) => [string, string] | null; color: string; half?: boolean;
+  tab?: string; onTab?: (t: string) => void; onPick?: (property: string, value: string, label: string) => void; before?: (tab: string, rows: Record<string, string | number | null>[], loading: boolean, openDetail: () => void) => ComponentChildren | null;
 }) {
   // Each report remembers its last tab per site, like CE (sourceTab__, pageTab__, deviceTab__, geoTab__).
   const [own, setOwn] = useState(() => { const t = store ? getPref(store, ctx.domain) : null; return t && tabs.some((x) => x[0] === t) ? t : tabs[0][0]; });
@@ -358,45 +454,68 @@ function Panel({ ctx, title, tabs, store, resolve, tab: ctlTab, onTab, onPick, b
   const [detail, setDetail] = useState(false);
   const over = resolve?.(tab, ctx);
   const property = over ? over[0] : tab === 'utm' ? utm : tab;
-  const col = over ? over[1] : tab === 'utm' ? UTM.find((u) => u[0] === utm)![1] : (tabs.find((t) => t[0] === tab) || tabs[0])[2];
+  const cur = tabs.find((t) => t[0] === tab) || tabs[0];
+  const utmDef = UTM.find((u) => u[0] === utm)!;
+  const col = over ? over[1] : tab === 'utm' ? utmDef[1] : cur[2];
+  const heading = title || (tab === 'utm' ? utmDef[2] : over && tab !== 'map' ? (over[0] === 'gsc' ? 'Search terms' : over[0] === 'visit:referrer' ? 'Top referrers' : over[1] + 's') : cur[3]);
   const isGsc = property === 'gsc';
   const data = useResource(() => isGsc
     ? stats.searchTerms(ctx.domain, ctx.q, 9).then((rs) => rs.map((t) => ({ gsc: t.name, visitors: t.visitors, impressions: t.impressions, ctr: t.ctr, position: t.position })))
     : stats.breakdown(ctx.q, property, ['visitors'], tab === 'map' ? 250 : 9), [JSON.stringify(ctx.q), property, tab === 'map']);
   const gscErr = isGsc && data.error ? gscMessage((data.error as { code?: string }).code, ctx.canEdit) : null;
   const rows = data.data || [];
-  const max = Math.max(1, ...rows.map((r) => Number(r.visitors) || 0));
-  const isCountry = property === 'visit:country';
-  const custom = before?.(tab, rows, data.loading && !data.data);
-  return <section class="card" style={{ padding: '16px 16px 12px', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-    <div class="row-flex" style={{ marginBottom: 12 }}>
-      <h2 class="display" style={{ margin: '0 8px 0 4px', fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em' }}>{title}</h2>
-      {tab === 'utm' && <select class="select" aria-label="UTM parameter" value={utm} onChange={(e) => setUtm((e.target as HTMLSelectElement).value)} style={{ height: 28, width: 'auto', padding: '0 8px', fontSize: 12.5 }}>{UTM.map((u) => <option key={u[0]} value={u[0]}>{u[1]}</option>)}</select>}
-      <div class="spacer" />
-      <div class="tabs" role="tablist" aria-label={title}>{tabs.map((t) => <button key={t[0]} role="tab" aria-selected={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}</button>)}</div>
+  const loading = data.loading && !data.data;
+  const custom = before?.(tab, rows, loading, () => setDetail(true));
+  const pct = (r: Record<string, unknown>) => ctx.total ? fmtPctCE((Number(r.visitors) || 0) / ctx.total * 100) : '';
+  const goalFilter = ctx.filters.some((f) => f.key === 'event:goal');
+  const cols: ListCol[] = [{ key: 'visitors', label: goalFilter ? 'Conversions' : 'Visitors', render: (r) => shortNum(Number(r.visitors) || 0) }];
+  if (!goalFilter) cols.push({ key: 'percentage', label: '%', render: pct, showOnHover: true });
+  return <div class={half ? reportCard : 'relative w-full mt-5 p-4 flex flex-col bg-white dark:bg-gray-900 shadow-sm rounded-md'}>
+    <div class="overflow-x-hidden h-full flex flex-col">
+      <div class="w-full flex justify-between gap-x-2">
+        <div class="flex gap-x-1 min-w-0"><ReportTitle>{heading}</ReportTitle></div>
+        <TabWrapper>
+          {tabs.map((t) => t[0] === 'utm'
+            ? <DropdownTabButton key="utm" active={tab === 'utm'} options={UTM.map((u) => ({ label: u[2], selected: tab === 'utm' && utm === u[0], onClick: () => { setUtm(u[0]); setTab('utm'); } }))}>{tab === 'utm' ? utmDef[2] : 'Campaigns'}</DropdownTabButton>
+            : <TabButton key={t[0]} active={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}</TabButton>)}
+        </TabWrapper>
+      </div>
+      {custom ? custom : <>
+        {gscErr ? <NoData>{gscErr.text}{gscErr.link && <> <Link class="text-indigo-600 dark:text-indigo-400" href={`/${encodeURIComponent(ctx.domain)}/settings/integrations`}>{gscErr.link}</Link></>}</NoData>
+          : data.error ? <NoData><ErrorNote error={data.error} /></NoData>
+          : loading ? <Loading /> : rows.length === 0 ? <NoData /> : <>
+            <ListReport keyLabel={col} rows={rows} cols={cols} color={color}
+              name={(r) => rowName(property, r) || '(none)'} icon={(r) => rowIcon(property, r)}
+              externalUrl={(r) => pageUrl(ctx.domain, property, r)}
+              onPick={isGsc ? undefined : (r) => { const raw = String(r[propName(property)] ?? ''); const label = rowName(property, r); ctx.addFilter({ key: property, op: '==', value: raw }, label); onPick?.(property, raw, label); }} />
+            {!isGsc && <MoreLink onClick={() => setDetail(true)} />}
+          </>}
+      </>}
     </div>
-    {custom ? custom : <>
-    <div class="col-head"><span style={{ flex: 1 }}>{col}</span><span style={{ width: 76, textAlign: 'right' }}>Visitors</span><span style={{ width: 56, textAlign: 'right' }}>%</span></div>
-    {gscErr ? <div class="empty">{gscErr.text}{gscErr.link && <> <Link href={`/${encodeURIComponent(ctx.domain)}/settings/integrations`}>{gscErr.link}</Link></>}</div> : <ErrorNote error={data.error} />}
-    {gscErr ? null : data.loading && !data.data ? (data.error ? null : <Skeleton rows={6} />) : rows.length === 0 ? <div class="empty">No data yet</div> :
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {rows.map((r, i) => {
-          const raw = String(r[propName(property)] ?? ''); const v = Number(r.visitors) || 0;
-          return <button key={i} class="bar-row" title={isGsc ? `${fmtNum(Number(r.impressions) || 0)} impressions · CTR ${fmtPct(Number(r.ctr) || 0)} · position ${(Number(r.position) || 0).toFixed(1)}` : `Filter by ${rowName(property, r)}`} onClick={() => { if (isGsc) return; ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r)); onPick?.(property, raw, rowName(property, r)); }}>
-            <span class="fill" style={{ width: (v / max) * 100 + '%' }} />
-            {isCountry && <span class="cc">{raw}</span>}
-            <span class="name">{rowName(property, r) || '(none)'}</span>
-            <span class="val num">{fmtNum(v)}</span>
-            <span class="pct num">{ctx.total ? ((v / ctx.total) * 100).toFixed(1) + '%' : ''}</span>
-          </button>;
-        })}
-      </div>}
-    </>}
-    <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', justifyContent: 'center' }}>
-      <button class="btn btn-ghost btn-sm" onClick={() => setDetail(true)} disabled={!rows.length || isGsc}>View all<Icon name="arrow" size={14} stroke={2} /></button>
-    </div>
-    {detail && <DetailDialog ctx={ctx} property={property} title={`${title} · ${col}`} col={col} onClose={() => setDetail(false)} />}
-  </section>;
+    {detail && <DetailDialog ctx={ctx} property={property} title={heading} col={col} onClose={() => setDetail(false)} />}
+  </div>;
+}
+
+/** The icon CE puts beside each row: favicons for sources, flags for places, logos for browsers and OSes. */
+export function rowIcon(property: string, r: Record<string, unknown>): ComponentChildren {
+  const v = String(r[propName(property)] ?? '');
+  switch (property) {
+    case 'visit:source': case 'visit:referrer': return <SourceFavicon name={v} />;
+    case 'visit:country': return <Flag code={v} />;
+    case 'visit:region': return <Flag code={v.split('-')[0]} />;
+    case 'visit:city': return <Flag code={String(r.country_code ?? r.country ?? '')} />;
+    case 'visit:browser': return <BrowserIcon name={v} />;
+    case 'visit:browser_version': return <BrowserIcon name={String(r.browser ?? '')} />;
+    case 'visit:os': return <OsIcon name={v} />;
+    case 'visit:os_version': return <OsIcon name={String(r.os ?? '')} />;
+    case 'visit:device': return <ScreenIcon name={v} />;
+    default: return null;
+  }
+}
+/** CE links page rows to the live page on hover. */
+function pageUrl(domain: string, property: string, r: Record<string, unknown>): string | null {
+  if (!['event:page', 'visit:entry_page', 'visit:exit_page'].includes(property)) return null;
+  const p = String(r[propName(property)] ?? ''); return p.startsWith('/') ? `https://${domain}${p}` : null;
 }
 
 const DETAIL_COLS: Record<string, [Metric, string, (v: number) => string][]> = {
@@ -461,29 +580,26 @@ function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone
   </div>;
 }
 
-/** CE's period menu: grouped choices with their keyboard shortcuts, custom range and the comparison toggle. */
-function PeriodMenu({ range, date, today, title, cmp, narrow, onPick, onCustom, imported, onImported }: { range: Period; date?: string; today: string; title: string; cmp: CompareCtl; narrow: boolean; onPick: (p: Period, d?: string) => void; onCustom: () => void; imported?: boolean; onImported: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutsideClose(open, () => setOpen(false));
-  const pick = (fn: () => void) => () => { setOpen(false); fn(); };
-  const kbd = (k: string) => <kbd class="kbd hide-sm">{k}</kbd>;
-  return <div ref={ref} style={{ position: 'relative' }}>
-    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ minWidth: narrow ? 0 : 168, justifyContent: 'space-between', fontWeight: 500 }}>
-      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}><Icon name="calendar" size={15} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span></span><Icon name="chevron" size={14} />
+/** CE's QueryPeriodMenu: the date button and a menu of periods with their keyboard shortcuts. */
+function PeriodMenu({ range, date, today, title, cmp, onPick, onCustom }: { range: Period; date?: string; today: string; title: string; cmp: CompareCtl; onPick: (p: Period, d?: string) => void; onCustom: () => void }) {
+  const p = usePopover();
+  const pick = (fn: () => void) => () => { p.close(); fn(); };
+  return <div ref={p.ref} class="min-w-36 md:relative lg:w-48">
+    <button class={datemenuButton} aria-expanded={p.open} aria-haspopup="menu" onClick={p.toggle}>
+      <span class={popover.toggle.truncatedText}>{title}</span><DateMenuChevron />
     </button>
-    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 250, maxHeight: '75vh', overflowY: 'auto' }}>
-      {PERIOD_GROUPS.map((g, gi) => <div key={gi} style={{ borderTop: gi ? '1px solid var(--line2)' : 0, padding: gi ? '4px 0 0' : 0, marginTop: gi ? 4 : 0 }}>
-        {g.map((it) => { const on = isActive(it, range, date, today);
-          return <button key={it.id} role="menuitemradio" aria-checked={on} class="menu-item" onClick={pick(() => onPick(it.period, it.date?.(today)))}>
-            <span style={{ fontWeight: on ? 600 : 500 }}>{it.label}</span>{kbd(it.key)}</button>; })}
-      </div>)}
-      <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 4, marginTop: 4 }}>
-        <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: range === 'custom' ? 600 : 500 }}>Custom range</span>{kbd('C')}</button>
-        {cmp.can && <button role="menuitemcheckbox" aria-checked={cmp.enabled} class="menu-item" onClick={pick(() => cmp.set(cmp.enabled ? 'off' : 'previous_period'))}>
-          <span style={{ fontWeight: 500 }}>{cmp.enabled ? 'Disable comparison' : 'Compare'}</span>{kbd('X')}</button>}
+    {p.open && <div class={cx(popover.transition.fullwidth, 'mt-2 md:w-56 md:left-auto md:origin-top-right')}>
+      <div class={popover.panel} role="menu" data-testid="datemenu">
+        {PERIOD_GROUPS.map((g, gi) => <Fragment key={gi}>
+          {g.map((it) => { const on = isActive(it, range, date, today);
+            return <button key={it.id} role="menuitemradio" aria-checked={on} data-selected={on} class={cx(popover.item, 'w-full text-left')} onClick={pick(() => onPick(it.period, it.date?.(today)))}>
+              {it.label}<KeybindHint>{it.key}</KeybindHint></button>; })}
+          {gi === PERIOD_GROUPS.length - 1 && <button role="menuitemradio" aria-checked={range === 'custom'} data-selected={range === 'custom'} class={cx(popover.item, 'w-full text-left')} onClick={pick(onCustom)}>Custom Range<KeybindHint>C</KeybindHint></button>}
+          <MenuSeparator />
+        </Fragment>)}
+        {cmp.can && <button role="menuitem" class={cx(popover.item, 'w-full text-left')} onClick={pick(() => cmp.set(cmp.enabled ? 'off' : 'previous_period'))}>
+          {cmp.enabled ? 'Disable comparison' : 'Compare'}<KeybindHint>X</KeybindHint></button>}
       </div>
-      {narrow && cmp.enabled && <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 4, marginTop: 4 }}><CompareItems c={cmp} pick={pick} /></div>}
-      {narrow && imported !== undefined && <button role="menuitemcheckbox" aria-checked={imported} class="menu-item" onClick={pick(onImported)}><span style={{ fontWeight: 500 }}>Include imported data</span>{imported && <Icon name="check" size={14} />}</button>}
     </div>}
   </div>;
 }
@@ -527,34 +643,34 @@ function gscMessage(code: string | undefined, canEdit: boolean): { text: string;
 
 interface CompareCtl { enabled: boolean; mode: CompareMode; matchDow: boolean; label: string; can: boolean; set: (m: CompareMode | 'off') => void; toggleDow: () => void }
 
-/** CE's "Compare to" choices plus the match-day-of-week toggle; shared by the desktop menu and the phone date menu. */
-function CompareItems({ c, pick }: { c: CompareCtl; pick: (fn: () => void) => () => void }) {
+/** CE's ComparisonPeriodMenu. */
+function CompareMenu({ c }: { c: CompareCtl }) {
+  const p = usePopover();
+  const pick = (fn: () => void) => () => { p.close(); fn(); };
   const opt = (m: CompareMode | 'off', label: string) => {
     const on = m === 'off' ? !c.enabled : c.enabled && c.mode === m;
-    return <button key={m} role="menuitemradio" aria-checked={on} class="menu-item" onClick={pick(() => c.set(m))}><span style={{ fontWeight: on ? 600 : 500 }}>{label}</span>{on && <Icon name="check" size={14} />}</button>;
+    return <button key={m} role="menuitemradio" aria-checked={on} data-selected={on} class={cx(popover.item, 'w-full text-left')} onClick={pick(() => c.set(m))}>{label}</button>;
   };
-  return <>
-    <div class="muted" style={{ padding: '6px 10px 4px', fontSize: 12, fontWeight: 500 }}>Compare to</div>
-    {opt('off', 'No comparison')}{opt('previous_period', 'Previous period')}{opt('year_over_year', 'Year over year')}{opt('custom', 'Custom period…')}
-    {c.enabled && c.mode !== 'custom' && <button role="menuitemcheckbox" aria-checked={c.matchDow} class="menu-item" onClick={() => c.toggleDow()}>
-      <span style={{ fontWeight: 500 }}>Match day of the week</span><Switch checked={c.matchDow} onChange={() => c.toggleDow()} label="Match day of the week" /></button>}
-  </>;
-}
-
-function CompareMenu({ c }: { c: CompareCtl }) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutsideClose(open, () => setOpen(false));
-  const pick = (fn: () => void) => () => { setOpen(false); fn(); };
-  return <div ref={ref} class="hide-sm" style={{ position: 'relative' }}>
-    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ color: c.enabled ? 'var(--ink)' : 'var(--ink2)', fontWeight: c.enabled ? 500 : 400 }}>
-      {c.enabled ? <><span style={{ width: 12, borderTop: '2px dashed var(--cmp)' }} />vs {c.label.toLowerCase()}</> : 'Compare'}<Icon name="chevron" size={14} /></button>
-    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 250 }}><CompareItems c={c} pick={pick} /></div>}
+  return <div ref={p.ref} class="min-w-36 md:relative lg:w-48">
+    <button class={datemenuButton} aria-expanded={p.open} aria-haspopup="menu" onClick={p.toggle}>
+      <span class={popover.toggle.truncatedText}>{c.label}</span><DateMenuChevron />
+    </button>
+    {p.open && <div class={cx(popover.transition.fullwidth, 'mt-2 md:w-56 md:left-auto md:origin-top-right')}>
+      <div class={popover.panel} role="menu">
+        {opt('off', 'Disable comparison')}
+        <MenuSeparator />
+        {opt('previous_period', 'Previous period')}{opt('year_over_year', 'Year over year')}{opt('custom', 'Custom period')}
+        {c.mode !== 'custom' && <><MenuSeparator />
+          <button role="menuitemradio" aria-checked={c.matchDow} data-selected={c.matchDow} class={cx(popover.item, 'w-full text-left')} onClick={pick(() => { if (!c.matchDow) c.toggleDow(); })}>Match day of the week</button>
+          <button role="menuitemradio" aria-checked={!c.matchDow} data-selected={!c.matchDow} class={cx(popover.item, 'w-full text-left')} onClick={pick(() => { if (c.matchDow) c.toggleDow(); })}>Match exact date</button></>}
+      </div>
+    </div>}
   </div>;
 }
 
 /** Locations, as CE: a world map tab (the default), and drilling down country → regions → cities as you filter. */
 function Locations({ ctx }: { ctx: DashCtx }) {
-  const tabs: Tab[] = [['map', 'Map', 'Country'], ['visit:country', 'Countries', 'Country'], ['visit:region', 'Regions', 'Region'], ['visit:city', 'Cities', 'City']];
+  const tabs: Tab[] = [['map', 'Map', 'Country', 'Locations'], ['visit:country', 'Countries', 'Country', 'Countries'], ['visit:region', 'Regions', 'Region', 'Regions'], ['visit:city', 'Cities', 'City', 'Cities']];
   const [tab, setTabState] = useState(() => { const t = getPref('geoTab', ctx.domain); return t && tabs.some((x) => x[0] === t) ? t : 'map'; });
   const setTab = (t: string) => { setTabState(t); setPref('geoTab', ctx.domain, t); };
   const [prefersList, setPrefersList] = useState(false);
@@ -562,17 +678,23 @@ function Locations({ ctx }: { ctx: DashCtx }) {
   const prev = useRef({ hasCountry, hasRegion });
   useEffect(() => {
     // Zoom back out when the filter that zoomed in is removed.
-    if (tab === 'visit:region' && prev.current.hasCountry && !hasCountry) setTabState(prefersList ? 'visit:country' : 'map');
-    if (tab === 'visit:city' && prev.current.hasRegion && !hasRegion) setTabState('visit:region');
+    if (tab === 'visit:region' && prev.current.hasCountry && !hasCountry) setTab(prefersList ? 'visit:country' : 'map');
+    if (tab === 'visit:city' && prev.current.hasRegion && !hasRegion) setTab('visit:region');
     prev.current = { hasCountry, hasRegion };
   }, [hasCountry, hasRegion]);
   const pick = (property: string) => {
-    if (property === 'visit:country') { setPrefersList(tab === 'visit:country'); setTabState('visit:region'); }
-    else if (property === 'visit:region') setTabState('visit:city');
+    if (property === 'visit:country') { setPrefersList(tab === 'visit:country'); setTab('visit:region'); }
+    else if (property === 'visit:region') setTab('visit:city');
   };
-  return <Panel ctx={ctx} title="Locations" tabs={tabs} tab={tab} onTab={setTab}
+  return <Panel ctx={ctx} tabs={tabs} tab={tab} onTab={setTab} color={BAR.locations}
     resolve={(t) => t === 'map' ? ['visit:country', 'Country'] : null} onPick={pick}
-    before={(t, rows, loading) => t !== 'map' ? null : loading ? <div class="skeleton" style={{ aspectRatio: '475 / 335' }} /> :
-      <WorldMap values={new Map(rows.map((r) => [String(r.country ?? ''), Number(r.visitors) || 0]))}
-        onPick={(code) => { ctx.addFilter({ key: 'visit:country', op: '==', value: code }); setPrefersList(false); setTabState('visit:region'); }} />} />;
+    before={(t, rows, loading, openDetail) => t !== 'map' ? null : loading ? <Loading /> :
+      <div class="flex flex-col relative grow">
+        <div class="mt-4" />
+        <div class="relative mx-auto w-full" style={{ maxWidth: 475 }}>
+          <WorldMap values={new Map(rows.map((r) => [String(r.country ?? ''), Number(r.visitors) || 0]))}
+            onPick={(code) => { ctx.addFilter({ key: 'visit:country', op: '==', value: code }); setPrefersList(false); setTab('visit:region'); }} />
+        </div>
+        <div class="mt-auto"><MoreLink onClick={openDetail} /></div>
+      </div>} />;
 }

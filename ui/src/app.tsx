@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { auth, setCsrf, type Me } from './lib/api';
 import { match, navigate, useLocation } from './lib/router';
 import { setTheme, themeForcedByUrl } from './lib/theme';
-import { Toaster, setAvatar } from './components/ui';
+import { Toaster, setAvatar, setUser } from './components/ui';
 import { Dashboard } from './pages/Dashboard';
 import { Sites } from './pages/Sites';
 import { Account } from './pages/Account';
@@ -15,7 +15,7 @@ const initialsOf = (m?: Me | null) => (m?.name || m?.email || '?').split(/[\s@.]
 export function App() {
   const { path } = useLocation();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); setAvatar(m.avatar_url || null); if (m.theme && !themeForcedByUrl) setTheme(m.theme); }).catch(() => setMe(null));
+  const loadMe = () => auth.me().then((m) => { setMe(m); setCsrf(m.csrf); setAvatar(m.avatar_url || null); setUser({ name: m.name, email: m.email }); if (m.theme && !themeForcedByUrl) setTheme(m.theme); }).catch(() => setMe(null));
   useEffect(() => { loadMe(); }, []);
   useEffect(() => { const f = () => { loadMe(); navigate('/settings/security', true); }; window.addEventListener('pl:force2fa', f); return () => window.removeEventListener('pl:force2fa', f); }, []);
 

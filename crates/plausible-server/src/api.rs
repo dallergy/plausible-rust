@@ -60,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::segments::routes())
         .merge(crate::gsc::routes())
         .merge(crate::plugins_api::routes())
+        .merge(crate::favicon::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route("/{domain}/export", get(crate::csv_export::export))
         .route(
