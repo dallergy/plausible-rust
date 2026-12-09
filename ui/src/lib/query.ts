@@ -1,6 +1,6 @@
 import { isoDate } from './format';
 
-export type RangeKey = 'realtime' | 'day' | '7d' | '30d' | 'month' | '12mo' | 'all' | 'custom';
+export type RangeKey = 'realtime' | 'day' | '7d' | '28d' | '30d' | '91d' | 'month' | '6mo' | '12mo' | 'year' | 'all' | 'custom';
 export const RANGES: { key: RangeKey; label: string; title: string }[] = [
   { key: 'realtime', label: 'Realtime', title: 'Last 30 minutes' },
   { key: 'day', label: 'Today', title: 'Today' },
@@ -11,7 +11,7 @@ export const RANGES: { key: RangeKey; label: string; title: string }[] = [
   { key: 'all', label: 'All', title: 'All time' },
 ];
 export const INTERVALS: Record<RangeKey, string[]> = {
-  realtime: ['minute'], day: ['hour'], '7d': ['date', 'hour'], '30d': ['date', 'week'], month: ['date', 'week'],
+  realtime: ['minute'], day: ['hour'], '7d': ['date', 'hour'], '28d': ['date', 'week'], '30d': ['date', 'week'], '91d': ['date', 'week', 'month'], '6mo': ['month', 'week'], year: ['month', 'week'], month: ['date', 'week'],
   '12mo': ['month', 'week'], all: ['month', 'week'], custom: ['date', 'week', 'month'],
 };
 export const INTERVAL_LABEL: Record<string, string> = { minute: 'Minute', hour: 'Hour', date: 'Day', week: 'Week', month: 'Month' };
@@ -34,8 +34,10 @@ export function windows(key: RangeKey, tz: string, custom?: [string, string]): {
   let cur: Window;
   switch (key) {
     case 'day': cur = { from: t, to: t }; return { cur, prev: { from: addDays(t, -1), to: addDays(t, -1) } };
-    case '7d': case '30d': { const n = key === '7d' ? 7 : 30; const to = addDays(t, -1); cur = { from: addDays(to, -(n - 1)), to }; return { cur, prev: { from: addDays(cur.from, -n), to: addDays(cur.from, -1) } }; }
+    case '7d': case '28d': case '30d': case '91d': { const n = parseInt(key, 10); const to = addDays(t, -1); cur = { from: addDays(to, -(n - 1)), to }; return { cur, prev: { from: addDays(cur.from, -n), to: addDays(cur.from, -1) } }; }
     case 'month': cur = { from: monthStart(t), to: monthEnd(t) }; return { cur, prev: { from: monthStart(t, -1), to: monthEnd(t, -1) } };
+    case '6mo': cur = { from: monthStart(t, -5), to: monthEnd(t) }; return { cur, prev: { from: monthStart(t, -11), to: monthEnd(t, -6) } };
+    case 'year': cur = { from: new Date(t.getFullYear(), 0, 1), to: new Date(t.getFullYear(), 11, 31) }; return { cur, prev: { from: new Date(t.getFullYear() - 1, 0, 1), to: new Date(t.getFullYear() - 1, 11, 31) } };
     case '12mo': cur = { from: monthStart(t, -12), to: monthEnd(t, -1) }; return { cur, prev: { from: monthStart(t, -24), to: monthEnd(t, -13) } };
     case 'custom': {
       if (!custom) return null;

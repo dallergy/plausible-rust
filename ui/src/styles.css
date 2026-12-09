@@ -236,3 +236,5 @@ h1, h2, h3 { margin: 0; }
   .sc-num .display { font-size: 21px !important; }
   .sc-num > span:last-child { font-size: 12px !important; }
 }
+.kbd { font: 500 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 3px 5px; min-width: 20px; text-align: center; }
+.seg button:disabled { opacity: .35; cursor: default; }

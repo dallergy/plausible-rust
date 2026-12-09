@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
 import { segments as segmentsApi, share, sites as sitesApi, stats, type Comparison, type CompareMode, type Segment, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
 import { useInterval, useNarrow, useOutsideClose, useResource } from '../lib/hooks';
-import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, type Filter, type RangeKey } from '../lib/query';
+import { DIMENSIONS, dimLabel, filtersParam, parseFilters, nowIn, type Filter } from '../lib/query';
+import { DEFAULT_PERIOD, INTERVAL_LABEL, PERIODS, PERIOD_GROUPS, PERIOD_ITEMS, defaultInterval, intervalsFor, isActive, periodTitle, shiftDate, todayIso, type Period } from '../lib/periods';
+import { getPref, setPref } from '../lib/prefs';
+import { WorldMap } from '../components/WorldMap';
 import { Chart, type Point } from '../components/Chart';
 import { Dialog, ErrorNote, Logo, Field, Icon, Skeleton, Switch, TopBar, toast } from '../components/ui';
 import { Conversions } from './Conversions';
@@ -18,7 +22,7 @@ export const METRICS: MetricDef[] = [
   { key: 'visit_duration', label: 'Visit duration', fmt: fmtDuration },
 ];
 
-export interface DashCtx { domain: string; q: StatsQuery; range: RangeKey; filters: Filter[]; canEdit: boolean; segments: Segment[]; refreshSegments: () => void; addFilter: (f: Filter, label?: string) => void; total: number; shared: boolean }
+export interface DashCtx { domain: string; q: StatsQuery; range: Period; filters: Filter[]; canEdit: boolean; segments: Segment[]; refreshSegments: () => void; addFilter: (f: Filter, label?: string) => void; total: number; shared: boolean }
 
 export function Dashboard({ domain, initials, shared }: { domain: string; initials?: string; shared?: boolean }) {
   const { search } = useLocation();
@@ -27,25 +31,39 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
     ? share.get(domain, authToken || '').then((s) => ({ domain: s.domain, timezone: s.timezone, public: s.public, role: 'viewer', password_required: s.password_required, slug: s.shared_link?.slug || authToken } as Site & { password_required?: boolean; slug?: string }))
     : sitesApi.get(domain), [domain]);
   const tz = site.data?.timezone || 'UTC';
-  const range = (search.get('period') as RangeKey) || '30d';
-  const custom = search.get('date')?.split(',') as [string, string] | undefined;
+  const today = todayIso(tz);
+  // Period, comparison, interval and graph metric: the URL wins, then what this browser last used on this
+  // site (CE's localStorage keys), then CE's defaults (last 28 days, no comparison).
+  const urlPeriod = search.get('period') as Period | null;
+  const storedPeriod = getPref('period', domain) as Period | null;
+  const range: Period = urlPeriod && PERIODS.includes(urlPeriod) ? urlPeriod
+    : storedPeriod && PERIODS.includes(storedPeriod) && storedPeriod !== 'custom' && storedPeriod !== 'realtime' ? storedPeriod : DEFAULT_PERIOD;
+  const date = (range === 'day' || range === 'month' || range === 'year' || range === 'custom') ? search.get('date') || undefined : undefined;
+  const custom = range === 'custom' ? date?.split(',') as [string, string] | undefined : undefined;
   const filters = parseFilters(search.get('f'));
-  // Comparison lives in the URL like CE: compare=off|previous_period|year_over_year|custom, compare_from/compare_to, match_dow=off.
-  const cmpParam = search.get('compare');
+  const cmpParam = search.get('compare') ?? getPref('comparison_mode', domain) ?? 'off';
   const cmpMode: CompareMode = cmpParam === 'year_over_year' || cmpParam === 'custom' ? cmpParam : 'previous_period';
   const cmpFrom = search.get('compare_from') || undefined, cmpTo = search.get('compare_to') || undefined;
-  const compare = cmpParam !== 'off' && range !== 'realtime' && range !== 'all' && (cmpMode !== 'custom' || !!(cmpFrom && cmpTo));
-  const cmp: Comparison | null = compare ? { mode: cmpMode, from: cmpFrom, to: cmpTo, matchDow: search.get('match_dow') !== 'off' } : null;
+  const canCompare = range !== 'realtime' && range !== 'all';
+  const compare = cmpParam !== 'off' && canCompare && (cmpMode !== 'custom' || !!(cmpFrom && cmpTo));
+  const matchDow = (search.get('match_dow') ?? getPref('comparison_match_day_of_week', domain) ?? 'true') !== 'false';
+  const cmp: Comparison | null = compare ? { mode: cmpMode, from: cmpFrom, to: cmpTo, matchDow } : null;
   const cmpLabel = cmpMode === 'year_over_year' ? 'Last year' : cmpMode === 'custom' ? 'Comparison' : 'Previous period';
   const withImported = search.get('imported') !== 'off';
-  const ivs = INTERVALS[range] || ['date'];
-  const interval = ivs.includes(search.get('interval') || '') ? search.get('interval')! : ivs[0];
-  const [metric, setMetric] = useState<Metric>('visitors');
+  const ivs = intervalsFor(range, date);
+  const urlIv = search.get('interval'), storedIv = getPref(`interval__${range}`, domain);
+  const interval = urlIv && ivs.includes(urlIv) ? urlIv : storedIv && ivs.includes(storedIv) ? storedIv : ivs.includes(defaultInterval(range, date)) ? defaultInterval(range, date) : ivs[0];
+  const [metric, setMetricState] = useState<Metric>(() => { const m = getPref('metric', domain) as Metric | null; return m && METRICS.some((x) => x.key === m) ? m : 'visitors'; });
+  const setMetric = (m: Metric) => { setMetricState(m); setPref('metric', domain, m); };
+  // Remember what the URL says, like CE's useSaveTimePreferencesToStorage.
+  useEffect(() => { if (urlPeriod && PERIODS.includes(urlPeriod) && urlPeriod !== 'custom' && urlPeriod !== 'realtime') setPref('period', domain, urlPeriod); }, [urlPeriod, domain]);
+  useEffect(() => { const c = search.get('compare'); if (c && c !== 'custom' && ['off', 'previous_period', 'year_over_year'].includes(c)) setPref('comparison_mode', domain, c); }, [search.get('compare'), domain]);
+  useEffect(() => { const m = search.get('match_dow'); if (m === 'true' || m === 'false') setPref('comparison_match_day_of_week', domain, m); }, [search.get('match_dow'), domain]);
 
   const setParam = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams(location.search);
     Object.entries(patch).forEach(([k, v]) => (v == null ? p.delete(k) : p.set(k, v)));
-    const s = p.toString(); navigate(location.pathname + (s ? '?' + s : ''), true);
+    const s = p.toString(); navigate(location.pathname + (s ? '?' + s : ''));
   };
   // City and region rows carry ids; filter by name instead (the server accepts visit:city_name / visit:region_name) so chips read well.
   const addFilter = (f: Filter, label?: string) => {
@@ -57,7 +75,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
 
   const q: StatsQuery = {
     site_id: domain, auth: authToken, filters: filters.length ? filtersParam(filters) : undefined, with_imported: withImported || undefined,
-    ...(range === 'custom' ? { period: 'custom', date: custom?.join(',') } : { period: range }),
+    period: range, date,
   };
   const qKey = JSON.stringify(q);
 
@@ -72,7 +90,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const series = useMemo((): { data?: Point[]; error?: Error | null } => {
     const cur = curSeries.data; if (!cur) return { error: curSeries.error };
     const prev = compare ? prevSeries.data || [] : [];
-    const style = interval === 'month' ? 'month' : interval === 'hour' ? (range === 'day' ? 'minute' : 'hour') : interval === 'minute' ? 'minute' : 'day';
+    const style = interval === 'month' ? 'month' : interval === 'hour' || interval === 'minute' ? (range === 'day' || range === 'realtime' ? 'minute' : 'hour') : 'day';
     const now = nowIn(tz);
     return { data: cur.map((r, i) => ({
       label: (interval === 'week' ? 'Week of ' : '') + fmtDate(String(r.date), style as 'day'),
@@ -83,9 +101,12 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
     })) };
   }, [curSeries.data, curSeries.error, prevSeries.data, compare]);
   const [cmpCustomOpen, setCmpCustomOpen] = useState(false);
-  const cmpCtl: CompareCtl = { enabled: compare, mode: cmpMode, matchDow: search.get('match_dow') !== 'off', label: cmpLabel, can: range !== 'realtime' && range !== 'all',
-    set: (m) => m === 'custom' ? setCmpCustomOpen(true) : setParam({ compare: m === 'previous_period' ? null : m, compare_from: null, compare_to: null }),
-    toggleDow: () => setParam({ match_dow: search.get('match_dow') === 'off' ? null : 'off' }) };
+  const cmpCtl: CompareCtl = { enabled: compare, mode: cmpMode, matchDow, label: cmpLabel, can: canCompare,
+    set: (m) => m === 'custom' ? setCmpCustomOpen(true) : setParam({ compare: m, compare_from: null, compare_to: null }),
+    toggleDow: () => setParam({ match_dow: matchDow ? 'false' : 'true' }) };
+  const setInterval_ = (iv: string) => { setPref(`interval__${range}`, domain, iv); setParam({ interval: iv }); };
+  const choose = (period: Period, d?: string | null) => setParam({ period, date: d || null, interval: null });
+  const shift = (dir: -1 | 1) => { const n = shiftDate(range, date, dir, today); if (n !== null) setParam({ date: n || null }); };
 
   const [live, setLive] = useState<number | null>(null);
   const pollLive = () => stats.realtime(domain, authToken).then(setLive).catch(() => {});
@@ -97,15 +118,29 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const total = Number(agg.data?.visitors?.value ?? 0);
   const segs = useResource(() => shared ? Promise.resolve([] as Segment[]) : segmentsApi.list(domain).catch(() => [] as Segment[]), [domain]);
   const ctx: DashCtx = { domain, q, range, filters, canEdit: !!site.data && site.data.role !== 'viewer' && site.data.role !== 'billing', segments: segs.data || [], refreshSegments: segs.refresh, addFilter, total, shared: !!shared };
-  // Like CE: with one source filtered, Sources drills into its referrers, and Google into search terms.
-  const srcFilter = filters.find((f) => f.key === 'visit:source' && f.op === '==' && !f.value.includes('|'));
-  const sourceTabs: [string, string, string][] = srcFilter
-    ? [...(srcFilter.value === 'Google' ? [['gsc', 'Search terms', 'Search term'] as [string, string, string]] : []), ['visit:referrer', 'Referrers', 'Referrer'], ['utm', 'Campaigns', 'Campaign']]
-    : [['visit:channel', 'Channels', 'Channel'], ['visit:source', 'Sources', 'Source'], ['utm', 'Campaigns', 'Campaign']];
   const segName = (id: string) => (segs.data || []).find((x) => String(x.id) === id)?.name || `#${id}`;
-  const rangeTitle = range === 'custom' && custom ? `${fmtDate(custom[0], 'long')} – ${fmtDate(custom[1], 'long')}` : RANGES.find((r) => r.key === range)?.title;
+  const rangeTitle = periodTitle(range, date, today);
   const [customOpen, setCustomOpen] = useState(false);
   const narrow = useNarrow();
+  // CE's keyboard shortcuts: period letters, ← → to step, X compare, C custom range, I interval, Esc clears filters.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (document.querySelector('.overlay')) return;
+      const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      if (k === 'Escape') { if (filters.length) setParam({ f: null }); return; }
+      if (k === 'ArrowLeft' || k === 'ArrowRight') { shift(k === 'ArrowLeft' ? -1 : 1); return; }
+      if (k === 'X') { if (canCompare) setParam({ compare: compare ? 'off' : 'previous_period', compare_from: null, compare_to: null }); return; }
+      if (k === 'C') { setCustomOpen(true); return; }
+      if (k === 'I') { if (ivs.length > 1) setInterval_(ivs[(ivs.indexOf(interval) + 1) % ivs.length]); return; }
+      const it = PERIOD_ITEMS.find((x) => x.key === k);
+      if (it) choose(it.period, it.date?.(today));
+    };
+    document.addEventListener('keyup', onKey);
+    return () => document.removeEventListener('keyup', onKey);
+  });
   if (shared && site.data?.password_required) return <Unlock domain={domain} slug={site.data.slug || ''} onDone={site.refresh} />;
 
   return <>
@@ -124,16 +159,16 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
           <button aria-label={`Remove filter ${dimLabel(f.key)}`} onClick={() => removeFilter(i)}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
         {filters.length > 1 && <button class="link-btn" style={{ color: 'var(--muted)' }} onClick={() => setParam({ f: null })}>Clear all</button>}
         <div class="spacer" />
-        {cmpCtl.can && <CompareMenu c={cmpCtl} />}
+        {compare && <CompareMenu c={cmpCtl} />}
         {site.data?.has_imported_data && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
           <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
-        <DateMenu range={range} title={rangeTitle || ''} cmp={cmpCtl}
-          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)}
+        {(range === 'day' || range === 'month' || range === 'year') && <div class="seg" role="group" aria-label="Step period">
+          <button aria-label="Previous period" title="Previous (←)" onClick={() => shift(-1)}><span style={{ display: 'inline-flex', transform: 'rotate(90deg)' }}><Icon name="chevron" size={15} /></span></button>
+          <button aria-label="Next period" title="Next (→)" disabled={shiftDate(range, date, 1, today) === null} onClick={() => shift(1)}><span style={{ display: 'inline-flex', transform: 'rotate(-90deg)' }}><Icon name="chevron" size={15} /></span></button>
+        </div>}
+        <PeriodMenu range={range} date={date} today={today} title={rangeTitle} cmp={cmpCtl} narrow={narrow}
+          onPick={choose} onCustom={() => setCustomOpen(true)}
           imported={site.data?.has_imported_data ? withImported : undefined} onImported={() => setParam({ imported: withImported ? 'off' : null })} />
-        <div class="seg hide-sm" role="group" aria-label="Date range">
-          {RANGES.map((r) => <button key={r.key} aria-pressed={range === r.key} onClick={() => setParam({ period: r.key, date: null, interval: null })}>{r.label}</button>)}
-          <button aria-pressed={range === 'custom'} aria-label="Custom range" onClick={() => setCustomOpen(true)}><Icon name="calendar" size={15} /></button>
-        </div>
       </div>
       {cmpCustomOpen && <CustomRange title="Compare with" initial={cmpFrom && cmpTo ? [cmpFrom, cmpTo] : undefined} onClose={() => setCmpCustomOpen(false)} onApply={(a, b) => { setCmpCustomOpen(false); setParam({ compare: 'custom', compare_from: a, compare_to: b }); }} />}
       {customOpen && <CustomRange initial={custom} onClose={() => setCustomOpen(false)} onApply={(a, b) => { setCustomOpen(false); setParam({ period: 'custom', date: `${a},${b}`, interval: null }); }} />}
@@ -162,7 +197,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
               {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />{cmpLabel}</span>}
             </span>
             <a class="btn btn-ghost btn-icon hide-sm" href={`/${encodeURIComponent(domain)}/export${qsOf({ period: q.period, date: q.date, filters: q.filters, with_imported: q.with_imported ? 'true' : undefined, auth: q.auth })}`} download aria-label="Download CSV export" title="Download CSV export"><Icon name="download" size={15} /></a>
-            {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setParam({ interval: iv })}>{INTERVAL_LABEL[iv]}</button>)}</div>}
+            {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval" title="Interval (I)">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setInterval_(iv)}>{INTERVAL_LABEL[iv]}</button>)}</div>}
           </div>
           <ErrorNote error={series.error || agg.error} />
           {series.data ? <Chart points={series.data} fmt={m.fmt} label={`${m.label}, ${rangeTitle}`} compare={compare} lowerIsBetter={m.lowerIsBetter} height={narrow ? 190 : 260} /> : <div class="skeleton" style={{ height: narrow ? 190 : 260 }} />}
@@ -170,10 +205,10 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
       </section>
 
       <div class="grid-panels">
-        <Panel ctx={ctx} title="Sources" tabs={sourceTabs} />
-        <Panel ctx={ctx} title="Pages" tabs={[['event:page', 'Top pages', 'Page'], ['visit:entry_page', 'Entry pages', 'Entry page'], ['visit:exit_page', 'Exit pages', 'Exit page']]} />
-        <Panel ctx={ctx} title="Locations" tabs={[['visit:country', 'Countries', 'Country'], ['visit:region', 'Regions', 'Region'], ['visit:city', 'Cities', 'City']]} />
-        <Panel ctx={ctx} title="Devices" tabs={[['visit:browser', 'Browsers', 'Browser'], ['visit:os', 'Operating systems', 'OS'], ['visit:device', 'Screen sizes', 'Screen size']]} />
+        <Panel ctx={ctx} title="Sources" store="sourceTab" tabs={[['visit:channel', 'Channels', 'Channel'], ['visit:source', 'Sources', 'Source'], ['utm', 'Campaigns', 'Campaign']]} resolve={resolveSources} />
+        <Panel ctx={ctx} title="Pages" store="pageTab" tabs={[['event:page', 'Top pages', 'Page'], ['visit:entry_page', 'Entry pages', 'Entry page'], ['visit:exit_page', 'Exit pages', 'Exit page']]} />
+        <Locations ctx={ctx} />
+        <Panel ctx={ctx} title="Devices" store="deviceTab" tabs={[['visit:browser', 'Browsers', 'Browser'], ['visit:os', 'Operating systems', 'OS'], ['visit:device', 'Screen sizes', 'Screen size']]} resolve={resolveDevices} />
       </div>
       <Conversions ctx={ctx} />
       <footer class="row-flex muted" style={{ justifyContent: 'space-between', fontSize: 12.5, padding: '8px 4px 24px' }}>
@@ -288,24 +323,42 @@ export function rowName(property: string, r: Record<string, unknown>) {
   return String(r[p] ?? '');
 }
 
-function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [string, string, string][] }) {
-  const [tabState, setTab] = useState(tabs[0][0]);
-  // Tabs change when a source filter is added; until the effect below runs, fall back to the first tab.
-  const tab = tabs.some((t) => t[0] === tabState) ? tabState : tabs[0][0];
-  const tabsKey = tabs.map((t) => t[0]).join();
-  useEffect(() => { setTab(tabs[0][0]); }, [tabsKey]);
-  const [utm, setUtm] = useState('visit:utm_campaign');
+type Tab = [string, string, string];
+const fixedFilter = (ctx: DashCtx, key: string) => ctx.filters.find((f) => f.key === key && f.op === '==' && !f.value.includes('|'));
+/** CE: a single source filter turns the Sources tab into its referrers, or Google search terms. */
+const resolveSources = (tab: string, ctx: DashCtx): [string, string] | null => {
+  if (tab !== 'visit:source') return null;
+  const f = fixedFilter(ctx, 'visit:source');
+  return !f ? null : f.value === 'Google' ? ['gsc', 'Search term'] : ['visit:referrer', 'Referrer'];
+};
+/** CE: filtering on one browser or OS shows its versions. */
+const resolveDevices = (tab: string, ctx: DashCtx): [string, string] | null =>
+  tab === 'visit:browser' && fixedFilter(ctx, 'visit:browser') ? ['visit:browser_version', 'Browser version']
+    : tab === 'visit:os' && fixedFilter(ctx, 'visit:os') ? ['visit:os_version', 'OS version'] : null;
+
+function Panel({ ctx, title, tabs, store, resolve, tab: ctlTab, onTab, onPick, before }: {
+  ctx: DashCtx; title: string; tabs: Tab[]; store?: string; resolve?: (tab: string, ctx: DashCtx) => [string, string] | null;
+  tab?: string; onTab?: (t: string) => void; onPick?: (property: string, value: string, label: string) => void; before?: (tab: string, rows: Record<string, string | number | null>[], loading: boolean) => ComponentChildren | null;
+}) {
+  // Each report remembers its last tab per site, like CE (sourceTab__, pageTab__, deviceTab__, geoTab__).
+  const [own, setOwn] = useState(() => { const t = store ? getPref(store, ctx.domain) : null; return t && tabs.some((x) => x[0] === t) ? t : tabs[0][0]; });
+  const tab = ctlTab ?? own;
+  const setTab = (t: string) => { if (store) setPref(store, ctx.domain, t); if (onTab) onTab(t); else setOwn(t); };
+  const [utm, setUtmState] = useState(() => getPref('utmTab', ctx.domain) || 'visit:utm_campaign');
+  const setUtm = (u: string) => { setUtmState(u); setPref('utmTab', ctx.domain, u); };
   const [detail, setDetail] = useState(false);
-  const property = tab === 'utm' ? utm : tab;
-  const col = tab === 'utm' ? UTM.find((u) => u[0] === utm)![1] : tabs.find((t) => t[0] === tab)![2];
+  const over = resolve?.(tab, ctx);
+  const property = over ? over[0] : tab === 'utm' ? utm : tab;
+  const col = over ? over[1] : tab === 'utm' ? UTM.find((u) => u[0] === utm)![1] : (tabs.find((t) => t[0] === tab) || tabs[0])[2];
   const isGsc = property === 'gsc';
   const data = useResource(() => isGsc
     ? stats.searchTerms(ctx.domain, ctx.q, 9).then((rs) => rs.map((t) => ({ gsc: t.name, visitors: t.visitors, impressions: t.impressions, ctr: t.ctr, position: t.position })))
-    : stats.breakdown(ctx.q, property, ['visitors'], 9), [JSON.stringify(ctx.q), property]);
+    : stats.breakdown(ctx.q, property, ['visitors'], tab === 'map' ? 250 : 9), [JSON.stringify(ctx.q), property, tab === 'map']);
   const gscErr = isGsc && data.error ? gscMessage((data.error as { code?: string }).code, ctx.canEdit) : null;
   const rows = data.data || [];
   const max = Math.max(1, ...rows.map((r) => Number(r.visitors) || 0));
   const isCountry = property === 'visit:country';
+  const custom = before?.(tab, rows, data.loading && !data.data);
   return <section class="card" style={{ padding: '16px 16px 12px', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
     <div class="row-flex" style={{ marginBottom: 12 }}>
       <h2 class="display" style={{ margin: '0 8px 0 4px', fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em' }}>{title}</h2>
@@ -313,13 +366,14 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
       <div class="spacer" />
       <div class="tabs" role="tablist" aria-label={title}>{tabs.map((t) => <button key={t[0]} role="tab" aria-selected={tab === t[0]} onClick={() => setTab(t[0])}>{t[1]}</button>)}</div>
     </div>
+    {custom ? custom : <>
     <div class="col-head"><span style={{ flex: 1 }}>{col}</span><span style={{ width: 76, textAlign: 'right' }}>Visitors</span><span style={{ width: 56, textAlign: 'right' }}>%</span></div>
     {gscErr ? <div class="empty">{gscErr.text}{gscErr.link && <> <Link href={`/${encodeURIComponent(ctx.domain)}/settings/integrations`}>{gscErr.link}</Link></>}</div> : <ErrorNote error={data.error} />}
     {gscErr ? null : data.loading && !data.data ? (data.error ? null : <Skeleton rows={6} />) : rows.length === 0 ? <div class="empty">No data yet</div> :
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {rows.map((r, i) => {
           const raw = String(r[propName(property)] ?? ''); const v = Number(r.visitors) || 0;
-          return <button key={i} class="bar-row" title={isGsc ? `${fmtNum(Number(r.impressions) || 0)} impressions · CTR ${fmtPct(Number(r.ctr) || 0)} · position ${(Number(r.position) || 0).toFixed(1)}` : `Filter by ${rowName(property, r)}`} onClick={() => { if (!isGsc) ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r)); }}>
+          return <button key={i} class="bar-row" title={isGsc ? `${fmtNum(Number(r.impressions) || 0)} impressions · CTR ${fmtPct(Number(r.ctr) || 0)} · position ${(Number(r.position) || 0).toFixed(1)}` : `Filter by ${rowName(property, r)}`} onClick={() => { if (isGsc) return; ctx.addFilter({ key: property, op: '==', value: raw }, rowName(property, r)); onPick?.(property, raw, rowName(property, r)); }}>
             <span class="fill" style={{ width: (v / max) * 100 + '%' }} />
             {isCountry && <span class="cc">{raw}</span>}
             <span class="name">{rowName(property, r) || '(none)'}</span>
@@ -328,6 +382,7 @@ function Panel({ ctx, title, tabs }: { ctx: DashCtx; title: string; tabs: [strin
           </button>;
         })}
       </div>}
+    </>}
     <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', justifyContent: 'center' }}>
       <button class="btn btn-ghost btn-sm" onClick={() => setDetail(true)} disabled={!rows.length || isGsc}>View all<Icon name="arrow" size={14} stroke={2} /></button>
     </div>
@@ -347,7 +402,10 @@ function DetailDialog({ ctx, property, title, col, onClose }: { ctx: DashCtx; pr
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<Record<string, string | number | null>[]>([]);
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<[Metric, number]>(['visitors', -1]);
+  // CE remembers each report's sort (order_<report>_by__<domain>).
+  const sortKey = `order_${col.toLowerCase().replace(/\s+/g, '_')}_by`;
+  const [sort, setSortState] = useState<[Metric, number]>(() => { try { const v = JSON.parse(getPref(sortKey, ctx.domain) || ''); return cols.some((c) => c[0] === v[0]) ? v : ['visitors', -1]; } catch { return ['visitors', -1]; } });
+  const setSort = (v: [Metric, number]) => { setSortState(v); setPref(sortKey, ctx.domain, JSON.stringify(v)); };
   const data = useResource(() => stats.breakdown(ctx.q, property, cols.map((c) => c[0]), 100, page)
     .catch(() => stats.breakdown(ctx.q, property, ['visitors'], 100, page)), [page]);
   useEffect(() => { if (data.data) setRows((r) => (page === 1 ? data.data! : r.concat(data.data!))); }, [data.data]);
@@ -394,20 +452,29 @@ function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone
   </div>;
 }
 
-/** Phones get one "Today ▾" menu instead of the segmented range control, like Plausible's date picker. */
-function DateMenu({ range, title, cmp, onRange, onCustom, imported, onImported }: { range: RangeKey; title: string; cmp: CompareCtl; onRange: (k: RangeKey) => void; onCustom: () => void; imported?: boolean; onImported: () => void }) {
+/** CE's period menu: grouped choices with their keyboard shortcuts, custom range and the comparison toggle. */
+function PeriodMenu({ range, date, today, title, cmp, narrow, onPick, onCustom, imported, onImported }: { range: Period; date?: string; today: string; title: string; cmp: CompareCtl; narrow: boolean; onPick: (p: Period, d?: string) => void; onCustom: () => void; imported?: boolean; onImported: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   const pick = (fn: () => void) => () => { setOpen(false); fn(); };
-  return <div ref={ref} class="show-sm" style={{ position: 'relative' }}>
-    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ maxWidth: 190 }}>
-      <Icon name="calendar" size={15} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span><Icon name="chevron" size={14} />
+  const kbd = (k: string) => <kbd class="kbd hide-sm">{k}</kbd>;
+  return <div ref={ref} style={{ position: 'relative' }}>
+    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ minWidth: narrow ? 0 : 168, justifyContent: 'space-between', fontWeight: 500 }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}><Icon name="calendar" size={15} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span></span><Icon name="chevron" size={14} />
     </button>
-    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 220 }}>
-      {RANGES.map((r) => <button key={r.key} role="menuitemradio" aria-checked={range === r.key} class="menu-item" onClick={pick(() => onRange(r.key))}><span style={{ fontWeight: range === r.key ? 600 : 500 }}>{r.title}</span>{range === r.key && <Icon name="check" size={14} />}</button>)}
-      <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: 500 }}>Custom range…</span></button>
-      {cmp.can && <><div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} /><CompareItems c={cmp} pick={pick} /></>}
-      {imported !== undefined && <button role="menuitemcheckbox" aria-checked={imported} class="menu-item" onClick={pick(onImported)}><span style={{ fontWeight: 500 }}>Include imported data</span>{imported && <Icon name="check" size={14} />}</button>}
+    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 250, maxHeight: '75vh', overflowY: 'auto' }}>
+      {PERIOD_GROUPS.map((g, gi) => <div key={gi} style={{ borderTop: gi ? '1px solid var(--line2)' : 0, padding: gi ? '4px 0 0' : 0, marginTop: gi ? 4 : 0 }}>
+        {g.map((it) => { const on = isActive(it, range, date, today);
+          return <button key={it.id} role="menuitemradio" aria-checked={on} class="menu-item" onClick={pick(() => onPick(it.period, it.date?.(today)))}>
+            <span style={{ fontWeight: on ? 600 : 500 }}>{it.label}</span>{kbd(it.key)}</button>; })}
+      </div>)}
+      <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 4, marginTop: 4 }}>
+        <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: range === 'custom' ? 600 : 500 }}>Custom range</span>{kbd('C')}</button>
+        {cmp.can && <button role="menuitemcheckbox" aria-checked={cmp.enabled} class="menu-item" onClick={pick(() => cmp.set(cmp.enabled ? 'off' : 'previous_period'))}>
+          <span style={{ fontWeight: 500 }}>{cmp.enabled ? 'Disable comparison' : 'Compare'}</span>{kbd('X')}</button>}
+      </div>
+      {narrow && cmp.enabled && <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 4, marginTop: 4 }}><CompareItems c={cmp} pick={pick} /></div>}
+      {narrow && imported !== undefined && <button role="menuitemcheckbox" aria-checked={imported} class="menu-item" onClick={pick(onImported)}><span style={{ fontWeight: 500 }}>Include imported data</span>{imported && <Icon name="check" size={14} />}</button>}
     </div>}
   </div>;
 }
@@ -474,4 +541,29 @@ function CompareMenu({ c }: { c: CompareCtl }) {
       {c.enabled ? <><span style={{ width: 12, borderTop: '2px dashed var(--cmp)' }} />vs {c.label.toLowerCase()}</> : 'Compare'}<Icon name="chevron" size={14} /></button>
     {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 250 }}><CompareItems c={c} pick={pick} /></div>}
   </div>;
+}
+
+/** Locations, as CE: a world map tab (the default), and drilling down country → regions → cities as you filter. */
+function Locations({ ctx }: { ctx: DashCtx }) {
+  const tabs: Tab[] = [['map', 'Map', 'Country'], ['visit:country', 'Countries', 'Country'], ['visit:region', 'Regions', 'Region'], ['visit:city', 'Cities', 'City']];
+  const [tab, setTabState] = useState(() => { const t = getPref('geoTab', ctx.domain); return t && tabs.some((x) => x[0] === t) ? t : 'map'; });
+  const setTab = (t: string) => { setTabState(t); setPref('geoTab', ctx.domain, t); };
+  const [prefersList, setPrefersList] = useState(false);
+  const hasCountry = ctx.filters.some((f) => f.key.startsWith('visit:country')), hasRegion = ctx.filters.some((f) => f.key.startsWith('visit:region'));
+  const prev = useRef({ hasCountry, hasRegion });
+  useEffect(() => {
+    // Zoom back out when the filter that zoomed in is removed.
+    if (tab === 'visit:region' && prev.current.hasCountry && !hasCountry) setTabState(prefersList ? 'visit:country' : 'map');
+    if (tab === 'visit:city' && prev.current.hasRegion && !hasRegion) setTabState('visit:region');
+    prev.current = { hasCountry, hasRegion };
+  }, [hasCountry, hasRegion]);
+  const pick = (property: string) => {
+    if (property === 'visit:country') { setPrefersList(tab === 'visit:country'); setTabState('visit:region'); }
+    else if (property === 'visit:region') setTabState('visit:city');
+  };
+  return <Panel ctx={ctx} title="Locations" tabs={tabs} tab={tab} onTab={setTab}
+    resolve={(t) => t === 'map' ? ['visit:country', 'Country'] : null} onPick={pick}
+    before={(t, rows, loading) => t !== 'map' ? null : loading ? <div class="skeleton" style={{ aspectRatio: '475 / 335' }} /> :
+      <WorldMap values={new Map(rows.map((r) => [String(r.country ?? ''), Number(r.visitors) || 0]))}
+        onPick={(code) => { ctx.addFilter({ key: 'visit:country', op: '==', value: code }); setPrefersList(false); setTabState('visit:region'); }} />} />;
 }

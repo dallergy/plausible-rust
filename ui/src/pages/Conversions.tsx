@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import { getPref, setPref } from '../lib/prefs';
 import { sites as sitesApi, stats } from '../lib/api';
 import { fmtNum, fmtPct } from '../lib/format';
 import { useResource } from '../lib/hooks';
@@ -9,18 +10,26 @@ import type { DashCtx } from './Dashboard';
 type Tab = 'goals' | 'props' | 'funnels';
 
 export function Conversions({ ctx }: { ctx: DashCtx }) {
-  const [tab, setTab] = useState<Tab>('goals');
-  const [prop, setProp] = useState('');
-  const [funnelId, setFunnelId] = useState<number | null>(null);
+  // Remembered per site like CE: behavioursTab__, prop_key__ (per goal when a goal filter is on), behavioursTabFunnel__.
+  const [tab, setTabState] = useState<Tab>(() => { const t = getPref('behavioursTab', ctx.domain); return t === 'props' || t === 'funnels' ? t : 'goals'; });
+  const setTab = (t: Tab) => { setTabState(t); setPref('behavioursTab', ctx.domain, t); };
+  const goalF = ctx.filters.find((f) => f.key === 'event:goal' && f.op === '==')?.value;
+  const propStore = goalF ? `${goalF}__prop_key` : 'prop_key';
+  const [prop, setPropState] = useState(() => getPref(propStore, ctx.domain) || '');
+  useEffect(() => { setPropState(getPref(propStore, ctx.domain) || getPref('prop_key', ctx.domain) || ''); }, [propStore]);
+  const setProp = (k: string) => { setPropState(k); setPref(propStore, ctx.domain, k); };
+  const [funnelId, setFunnelIdState] = useState<number | null>(null);
   const qk = JSON.stringify(ctx.q);
   const goals = useResource(() => tab === 'goals' ? stats.breakdown(ctx.q, 'event:goal', ['visitors', 'events', 'conversion_rate'], 20) : Promise.resolve(undefined), [qk, tab]);
   const propKeys = useResource(() => ctx.shared ? Promise.resolve([] as string[]) : sitesApi.props(ctx.domain).catch(() => [] as string[])
     // Like CE: with no allowlist, list the keys that appear in the data.
     .then((keys) => keys.length ? keys : sitesApi.propKeysSeen(ctx.domain, { period: ctx.q.period, date: ctx.q.date, auth: ctx.q.auth }).catch(() => [] as string[])), [ctx.domain, qk]);
-  const key = prop || propKeys.data?.[0] || '';
+  const key = (prop && (!propKeys.data || propKeys.data.includes(prop)) ? prop : '') || propKeys.data?.[0] || '';
   const props = useResource(() => tab === 'props' && key ? stats.breakdown(ctx.q, 'event:props:' + key, ['visitors', 'events', 'conversion_rate'], 20) : Promise.resolve(undefined), [qk, tab, key]);
   const funnels = useResource(() => ctx.shared ? Promise.resolve([]) : sitesApi.funnels(ctx.domain).catch(() => []), [ctx.domain]);
-  const fid = funnelId ?? funnels.data?.[0]?.id ?? null;
+  const storedFunnel = getPref('behavioursTabFunnel', ctx.domain);
+  const fid = funnelId ?? funnels.data?.find((f) => f.name === storedFunnel)?.id ?? funnels.data?.[0]?.id ?? null;
+  const setFunnelId = (id: number | null) => { setFunnelIdState(id); const f = funnels.data?.find((x) => x.id === id); if (f) setPref('behavioursTabFunnel', ctx.domain, f.name); };
   const funnel = useResource(() => tab === 'funnels' && fid != null ? sitesApi.funnelResult(ctx.domain, fid, { period: ctx.q.period, ...(ctx.q.date ? { date: ctx.q.date } : {}), ...(ctx.q.filters ? { filters: ctx.q.filters } : {}) }) : Promise.resolve(undefined), [qk, tab, fid]);
 
   const listRes = tab === 'goals' ? goals : props;

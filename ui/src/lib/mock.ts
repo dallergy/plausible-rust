@@ -28,7 +28,7 @@ const DATA: Record<string, [string, number][]> = {
 const NAMES: Record<string, string> = { 'US-CA': 'California', 'GB-ENG': 'England', 'DE-BY': 'Bavaria', 'US-NY': 'New York', 'IN-KA': 'Karnataka', '2643743': 'London', '2950159': 'Berlin', '5391959': 'San Francisco', '5128581': 'New York', '1277333': 'Bengaluru' };
 const BASE = { visitors: 48210, visits: 63904, pageviews: 182113, views_per_visit: 2.85, bounce_rate: 41, visit_duration: 168, events: 190000 };
 const CHANGE: Record<string, number> = { visitors: 12.4, visits: 9.8, pageviews: 15.1, views_per_visit: 4.7, bounce_rate: -3, visit_duration: 6 };
-const FACTOR: Record<string, number> = { realtime: 0.0009, day: 0.034, '7d': 0.24, '30d': 1, month: 0.27, '12mo': 11.4, all: 20.1, custom: 1 };
+const FACTOR: Record<string, number> = { realtime: 0.0009, day: 0.034, '7d': 0.24, '28d': 0.93, '30d': 1, '91d': 3, '6mo': 6, year: 11.4, month: 0.27, '12mo': 11.4, all: 20.1, custom: 1 };
 
 const state = {
   me: { id: 1, name: 'Sam Rivera', email: 'you@acme.com', theme: localStorage.getItem('pl-theme') || 'system', totp_enabled: false, email_verified: true, csrf: 'mock', teams: [{ identifier: 't1', name: 'Acme', role: 'owner', setup_complete: true }] } as Record<string, unknown>,
