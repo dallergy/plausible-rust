@@ -134,6 +134,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 2, borderRadius: 2, background: 'var(--accent)' }} />This period</span>
               {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />Previous period</span>}
             </span>
+            <a class="btn btn-ghost btn-icon hide-sm" href={`/${encodeURIComponent(domain)}/export${qsOf({ period: q.period, date: q.date, filters: q.filters, with_imported: q.with_imported ? 'true' : undefined, auth: q.auth })}`} download aria-label="Download CSV export" title="Download CSV export"><Icon name="download" size={15} /></a>
             {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setParam({ interval: iv })}>{INTERVAL_LABEL[iv]}</button>)}</div>}
           </div>
           <ErrorNote error={series.error || agg.error} />
@@ -204,10 +205,22 @@ function FilterDialog({ ctx, dimension, onClose }: { ctx: DashCtx; dimension: st
   const [value, setValue] = useState('');
   const [propKey, setPropKey] = useState('');
   const key = dimension === 'event:props:' ? 'event:props:' + propKey : dimension;
-  const props = useResource(() => dimension === 'event:props:' ? sitesApi.props(ctx.domain).catch(() => []) : Promise.resolve([] as string[]), [dimension]);
-  const sugg = useResource(() => key.endsWith(':') ? Promise.resolve([]) : stats.breakdown({ ...ctx.q, filters: undefined }, key, ['visitors'], 50).catch(() => []), [key]);
-  const prop = key.split(':').pop()!;
-  const options = (sugg.data || []).map((r) => String(r[key.startsWith('event:props:') ? prop : propName(key)] ?? '')).filter((v) => v && v.toLowerCase().includes(value.toLowerCase())).slice(0, 8);
+  const sq = { period: ctx.q.period, date: ctx.q.date, auth: ctx.q.auth, with_imported: ctx.q.with_imported ? 'true' : undefined };
+  const props = useResource(() => dimension !== 'event:props:' ? Promise.resolve([] as string[]) :
+    sitesApi.propKeysSeen(ctx.domain, sq).catch(() => [] as string[]).then((k) => k.length ? k : sitesApi.props(ctx.domain).catch(() => [] as string[])), [dimension]);
+  const [term, setTerm] = useState('');
+  useEffect(() => { const t = setTimeout(() => setTerm(value), 200); return () => clearTimeout(t); }, [value]);
+  const name = key.startsWith('event:props:') ? 'custom-prop-values/' + key.slice('event:props:'.length) : key.split(':').pop()!;
+  const sugg = useResource(async (): Promise<{ value: string; label: string }[]> => {
+    if (key.endsWith(':')) return [];
+    try { return await sitesApi.suggest(ctx.domain, name, { ...sq, q: term }); }
+    catch { // older servers: fall back to a breakdown and filter locally
+      const rows = await stats.breakdown({ ...ctx.q, filters: undefined }, key, ['visitors'], 50).catch(() => []);
+      const f = key.startsWith('event:props:') ? name.split('/').pop()! : propName(key);
+      return rows.map((r) => String(r[f] ?? '')).filter((v) => v && v.toLowerCase().includes(term.toLowerCase())).map((v) => ({ value: v, label: dimension === 'visit:country' ? countryName(v) : v }));
+    }
+  }, [key, term]);
+  const options = (sugg.data || []).filter((o) => o.value !== '').slice(0, 8);
   const apply = (v: string) => { if (!v || key.endsWith(':')) return; ctx.addFilter({ key, op, value: v }); onClose(); };
   return <Dialog title={`Filter by ${dimension === 'event:props:' ? 'property' : dimLabel(dimension)}`} onClose={onClose}
     footer={<><button class="btn" onClick={onClose}>Cancel</button><button class="btn btn-primary" disabled={!value || key.endsWith(':')} onClick={() => apply(value)}>Apply filter</button></>}>
@@ -219,7 +232,7 @@ function FilterDialog({ ctx, dimension, onClose }: { ctx: DashCtx; dimension: st
         <input class="input" autoFocus placeholder={dimension === 'visit:country' ? 'Country code, like DE' : 'Value'} value={value} onInput={(e) => setValue((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') apply(value); }} />
       </div>
       {options.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {options.map((o) => <button key={o} class="menu-item" onClick={() => apply(o)}><span>{dimension === 'visit:country' ? countryName(o) : o}</span><span class="muted" style={{ fontSize: 12 }}>{dimension === 'visit:country' ? o : ''}</span></button>)}
+        {options.map((o) => <button key={o.value} class="menu-item" onClick={() => apply(o.value)}><span>{o.label || o.value}</span><span class="muted" style={{ fontSize: 12 }}>{dimension === 'visit:country' ? o.value : ''}</span></button>)}
       </div>}
     </div>
   </Dialog>;
@@ -352,3 +365,5 @@ function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onComp
     </div>}
   </div>;
 }
+
+function qsOf(p: Record<string, string | undefined>) { const u = new URLSearchParams(); Object.entries(p).forEach(([k, v]) => { if (v) u.set(k, v); }); const t = u.toString(); return t ? '?' + t : ''; }

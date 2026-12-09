@@ -26,3 +26,5 @@ Invitations: `GET /api/sites/invitations`, and `POST .../:id/accept|reject`.
 
 The server's own reference is `rust/docs/app-api.md`, and that is the source of truth. Since commit be76ad8 the client follows it: members and invitations are separate lists, team members live under `/api/teams/:id`, email reports use `{recipients}` objects, tracker options go to `PUT /:d/tracker` with CE field names, and `/api/invitations` has `type` set to team, guest or transfer.
 Still needed from the server: `POST /api/sites/:d/integrations/gsc/authorize` returning `{redirect_url}`, per-step visitors for funnels, and the stats additions listed above.
+
+Filter suggestions: `GET /api/stats/:domain/suggestions/:name?q=` and `.../custom-prop-values/:key?q=` (CE shape `[{value,label}]`), with a breakdown fallback for older servers. The chart header links to `GET /:domain/export` (CE CSV zip) with the current period and filters.
