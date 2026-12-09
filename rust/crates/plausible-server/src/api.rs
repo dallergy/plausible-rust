@@ -45,8 +45,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/query", post(crate::query_v2::query))
         .route("/api/docs/query/schema.json", get(crate::query_v2::schema))
         .route(
-            "/api/stats/{domain}/suggestions/prop_key",
-            get(prop_key_suggestions),
+            "/api/stats/{domain}/suggestions/{filter_name}",
+            get(filter_suggestions),
+        )
+        .route(
+            "/api/stats/{domain}/suggestions/custom-prop-values/{prop_key}",
+            get(custom_prop_value_suggestions),
         )
         .merge(crate::accounts::routes())
         .merge(crate::teams::routes())
@@ -398,36 +402,84 @@ async fn realtime(
     }
 }
 
-/// `FilterSuggestions.filter_suggestions(_, _, "prop_key", q)`: the 25 most used custom
-/// property keys in the period, limited to the site's allowlist when it has one.
-async fn prop_key_suggestions(
+/// Site, query and search term for the suggestion endpoints.
+async fn suggestion_query(
+    st: &AppState,
+    headers: &HeaderMap,
+    domain: String,
+    mut p: Params,
+) -> Result<(pl_core::Site, pl_stats::Query, Params), Response> {
+    p.insert("site_id".into(), domain);
+    let site = authorize(st, headers, &p).await?;
+    let q = build_query(st, &site, &p).await?;
+    Ok((site, q, p))
+}
+
+/// `GET /api/stats/:domain/suggestions/:filter_name?q=` (`StatsController.filter_suggestions`).
+async fn filter_suggestions(
     State(st): State<AppState>,
     headers: HeaderMap,
-    axum::extract::Path(domain): axum::extract::Path<String>,
-    Query(mut p): Query<Params>,
+    axum::extract::Path((domain, filter)): axum::extract::Path<(String, String)>,
+    Query(p): Query<Params>,
 ) -> Response {
-    p.insert("site_id".into(), domain);
-    let site = match authorize(&st, &headers, &p).await {
-        Ok(s) => s,
+    let (site, q, p) = match suggestion_query(&st, &headers, domain, p).await {
+        Ok(x) => x,
         Err(r) => return r,
     };
-    let q = match build_query(&st, &site, &p).await {
-        Ok(q) => q,
-        Err(r) => return r,
+    // CE answers 400 without `q`; prop_key tolerates it, as our UI lists keys without one.
+    let search = match p.get("q") {
+        Some(q) => q.clone(),
+        None if filter == "prop_key" => String::new(),
+        None => return err(StatusCode::BAD_REQUEST, "Search parameter 'q' is required"),
     };
-    let search = format!(
-        "%{}%",
-        p.get("q")
-            .map(String::as_str)
-            .unwrap_or("")
-            .replace(['%', '_'], "")
-    );
-    match sql::prop_key_suggestions(&st.pool, &q, &search).await {
-        Ok(keys) => Json(json!(keys
+    let wrap = |vals: Vec<String>| {
+        let mut seen = std::collections::HashSet::new();
+        Json(json!(vals
             .into_iter()
+            .filter(|v| seen.insert(v.clone()))
             .map(|k| json!({ "value": k, "label": k }))
             .collect::<Vec<_>>()))
-        .into_response(),
+        .into_response()
+    };
+    match filter.as_str() {
+        "prop_key" => {
+            let like = format!("%{}%", search.replace(['%', '_'], ""));
+            match sql::prop_key_suggestions(&st.pool, &q, &like).await {
+                Ok(keys) => wrap(keys),
+                Err(e) => err(StatusCode::BAD_REQUEST, e.0),
+            }
+        }
+        "goal" => match sql::load_goals(&st.pool, site.id).await {
+            Ok(goals) => wrap(
+                goals
+                    .into_iter()
+                    .map(|g| g.display_name)
+                    .filter(|n| n.to_lowercase().contains(&search.to_lowercase()))
+                    .collect(),
+            ),
+            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        },
+        f => match sql::filter_suggestions(&st.pool, &q, f, &search).await {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => err(StatusCode::BAD_REQUEST, e.0),
+        },
+    }
+}
+
+/// `GET /api/stats/:domain/suggestions/custom-prop-values/:prop_key?q=`.
+async fn custom_prop_value_suggestions(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path((domain, key)): axum::extract::Path<(String, String)>,
+    Query(p): Query<Params>,
+) -> Response {
+    let (_, q, p) = match suggestion_query(&st, &headers, domain, p).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let search = p.get("q").cloned().unwrap_or_default();
+    match sql::custom_prop_value_suggestions(&st.pool, &q, &key, &search).await {
+        Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, e.0),
     }
 }

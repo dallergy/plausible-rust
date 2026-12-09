@@ -2059,3 +2059,186 @@ pub fn goal_label(q: &Query, idx: &str) -> String {
         .map(|g| g.display_name.clone())
         .unwrap_or_default()
 }
+
+/// `Plausible.Stats.FilterSuggestions.filter_suggestions/4` for everything but `prop_key`
+/// and `goal`: the most common values of a dimension in the period matching `search`
+/// (`ILIKE %search%`), as `[{value, label}]`, imported values included when the query
+/// includes imported data.
+pub async fn filter_suggestions(
+    pool: &PgPool,
+    q: &Query,
+    filter: &str,
+    search: &str,
+) -> Result<Value, QueryError> {
+    let (col, on_events) = match filter {
+        "page" => ("pathname", true),
+        "hostname" => ("hostname", true),
+        "entry_page" => ("entry_page", false),
+        "exit_page" => ("exit_page", false),
+        "source" => ("referrer_source", false),
+        "channel" => ("acquisition_channel", false),
+        "referrer" => ("referrer", false),
+        "utm_source" => ("utm_source", false),
+        "utm_medium" => ("utm_medium", false),
+        "utm_campaign" => ("utm_campaign", false),
+        "utm_content" => ("utm_content", false),
+        "utm_term" => ("utm_term", false),
+        "browser" => ("browser", false),
+        "browser_version" => ("browser_version", false),
+        "os" | "operating_system" => ("operating_system", false),
+        "os_version" | "operating_system_version" => ("operating_system_version", false),
+        "screen" | "screen_size" => ("screen_size", false),
+        "country" => ("country_code", false),
+        "region" => ("subdivision1_code", false),
+        "city" => ("city_geoname_id::text", false),
+        _ => return Err(QueryError(format!("Unknown filter `{filter}`"))),
+    };
+    let geo = matches!(filter, "country" | "region" | "city");
+    let pattern = |s: &str| format!("%{}%", s.replace(['%', '_'], ""));
+    let like = if matches!(filter, "page" | "entry_page" | "exit_page") {
+        pattern(&search.replace('*', ""))
+    } else {
+        pattern(search)
+    };
+    // Imported side (`Imported.merge_imported_*_suggestions`).
+    let imp_col = match col {
+        "city_geoname_id::text" => imported_column(&Column::Event("city_geoname_id")),
+        "entry_page" => imported_column(&Column::SessionOnly("entry_page")),
+        "exit_page" => imported_column(&Column::SessionOnly("exit_page")),
+        c => imported_column(&Column::Event(match c {
+            "pathname" => "pathname",
+            "hostname" => "hostname",
+            "referrer_source" => "referrer_source",
+            "acquisition_channel" => "acquisition_channel",
+            "referrer" => "referrer",
+            "utm_source" => "utm_source",
+            "utm_medium" => "utm_medium",
+            "utm_campaign" => "utm_campaign",
+            "utm_content" => "utm_content",
+            "utm_term" => "utm_term",
+            "browser" => "browser",
+            "browser_version" => "browser_version",
+            "operating_system" => "operating_system",
+            "operating_system_version" => "operating_system_version",
+            "screen_size" => "screen_size",
+            "country_code" => "country_code",
+            "subdivision1_code" => "subdivision1_code",
+            _ => "",
+        })),
+    };
+    let name_of = |v: &str| {
+        format!("coalesce((SELECT ln.name FROM location_names ln WHERE ln.code = {v}), {v})")
+    };
+    let mut qb = Qb::new("SELECT v, max(label) FROM (SELECT ");
+    qb.push(format!("{col} AS v, count(*) AS c FROM "));
+    if on_events {
+        qb.push("events");
+        push_events_where(&mut qb, q, false);
+    } else {
+        qb.push("sessions");
+        push_sessions_where(&mut qb, q);
+    }
+    if !geo {
+        qb.push(format!(" AND {col} ILIKE "));
+        qb.push_bind(like.clone());
+    }
+    qb.push(" GROUP BY 1");
+    if let (Some((table, icol)), true) = (imp_col, q.include_imported) {
+        let icol = icol.trim_end_matches("::text");
+        qb.push(format!(
+            " UNION ALL SELECT ({icol})::text, sum(visitors) FROM {table} i"
+        ));
+        push_imported_where(&mut qb, q, table);
+        if !geo {
+            qb.push(format!(" AND ({icol})::text ILIKE "));
+            qb.push_bind(like.clone());
+        }
+        qb.push(" GROUP BY 1");
+    }
+    qb.push(") s CROSS JOIN LATERAL (SELECT ");
+    qb.push(if geo { name_of("s.v") } else { "s.v".into() });
+    qb.push(" AS label) l WHERE v <> '' AND v <> '0'");
+    if geo && !search.is_empty() {
+        qb.push(" AND (label ILIKE ");
+        qb.push_bind(pattern(search));
+        if filter != "city" {
+            qb.push(" OR v ILIKE ");
+            qb.push_bind(pattern(search));
+        }
+        qb.push(")");
+    }
+    qb.push(" GROUP BY v ORDER BY sum(c) DESC, v LIMIT 25");
+    let rows = qb.build().fetch_all(pool).await.map_err(db_err)?;
+    let mut out: Vec<Value> = vec![];
+    if filter == "source" && "direct / none".contains(&search.to_lowercase()) {
+        out.push(json!({"value": "Direct / None", "label": "Direct / None"}));
+    }
+    for r in &rows {
+        let v: String = r.try_get(0).unwrap_or_default();
+        let label: String = r.try_get(1).unwrap_or_else(|_| v.clone());
+        let value = if filter == "city" {
+            json!(v.parse::<i64>().unwrap_or(0))
+        } else {
+            json!(v)
+        };
+        let label = if filter == "city" && label == v {
+            "N/A".to_string()
+        } else {
+            label
+        };
+        out.push(json!({"value": value, "label": label}));
+    }
+    if geo {
+        out.truncate(if filter == "country" || !search.is_empty() {
+            25
+        } else {
+            24
+        });
+    }
+    Ok(Value::Array(out))
+}
+
+/// `custom_prop_value_filter_suggestions/4`: `(none)` when some events lack the key, then
+/// the 25 most used values matching `search`.
+pub async fn custom_prop_value_suggestions(
+    pool: &PgPool,
+    q: &Query,
+    key: &str,
+    search: &str,
+) -> Result<Value, QueryError> {
+    let mut none_q = q.clone();
+    none_q
+        .filters
+        .retain(|f| !(f.tree.is_none() && f.column == Column::Prop(key.to_string())));
+    let mut qb = Qb::new("SELECT 1 FROM events");
+    push_events_where(&mut qb, &none_q, false);
+    qb.push(" AND NOT (");
+    qb.push_bind(key.to_string());
+    qb.push(" = ANY(meta_keys)) LIMIT 1");
+    let none = !qb.build().fetch_all(pool).await.map_err(db_err)?.is_empty();
+    let mut qb = Qb::new("SELECT v FROM (SELECT meta_values[array_position(meta_keys, ");
+    qb.push_bind(key.to_string());
+    qb.push(")] AS v FROM events");
+    push_events_where(&mut qb, q, false);
+    qb.push(" AND ");
+    qb.push_bind(key.to_string());
+    qb.push(" = ANY(meta_keys)) s WHERE v ILIKE ");
+    qb.push_bind(format!("%{}%", search.replace(['%', '_'], "")));
+    qb.push(" GROUP BY v ORDER BY count(*) DESC, v LIMIT 25");
+    let rows = qb.build().fetch_all(pool).await.map_err(db_err)?;
+    let mut vals: Vec<String> = vec![];
+    if none {
+        vals.push("(none)".into());
+    }
+    for r in &rows {
+        let v: String = r.try_get(0).unwrap_or_default();
+        if !vals.contains(&v) {
+            vals.push(v);
+        }
+    }
+    Ok(Value::Array(
+        vals.into_iter()
+            .map(|v| json!({"value": v, "label": v}))
+            .collect(),
+    ))
+}
