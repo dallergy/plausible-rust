@@ -1040,3 +1040,53 @@ pub async fn schema() -> Response {
     )
         .into_response()
 }
+
+/// `Segment.validate_segment_data/3`: the filters must parse and build a query for the
+/// site, and (restricted depth) only be dashboard-compatible: plain filters or
+/// `has_not_done`.
+pub(crate) fn validate_segment_filters(goals: &[Goal], filters: &[Value]) -> Result<(), String> {
+    let segments = HashMap::new();
+    let ctx = Ctx {
+        goals,
+        segments: &segments,
+    };
+    let mut parsed = vec![];
+    for f in filters {
+        parsed.extend(parse_filter(&ctx, f, 0)?);
+    }
+    behavioral_ok(&parsed, false)?;
+    for f in filters {
+        let a = f.as_array().cloned().unwrap_or_default();
+        let op = a.first().and_then(Value::as_str).unwrap_or("");
+        let plain = a.len() == 3 && a.get(1).is_some_and(Value::is_string);
+        if !(plain || op == "has_not_done") {
+            return Err("Invalid filters. Deep filters are not supported.".into());
+        }
+    }
+    Ok(())
+}
+
+/// Filters of saved segments `ids` of the site, for the dashboard's `segment==` filter
+/// (`Segments.Filters.resolve_segments/2`).
+pub(crate) async fn segment_filters(
+    pool: &pl_db::sqlx::PgPool,
+    site_id: i64,
+    ids: &[i64],
+    goals: &[Goal],
+) -> Result<Vec<Filter>, String> {
+    let rows: Vec<(i64, Value)> = pl_db::sqlx::query_as(
+        "SELECT id, coalesce(segment_data->'filters', '[]'::jsonb) FROM segments
+         WHERE site_id = $1 AND id = ANY($2)",
+    )
+    .bind(site_id)
+    .bind(ids)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let segments: HashMap<i64, Value> = rows.into_iter().collect();
+    let ctx = Ctx {
+        goals,
+        segments: &segments,
+    };
+    parse_filter(&ctx, &json!(["is", "segment", ids]), 0)
+}

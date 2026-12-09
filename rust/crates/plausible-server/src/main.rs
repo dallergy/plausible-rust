@@ -14,6 +14,7 @@ mod io_routes;
 mod query_v2;
 mod remote_ip;
 mod reports;
+mod segments;
 mod share;
 mod sites;
 mod static_files;

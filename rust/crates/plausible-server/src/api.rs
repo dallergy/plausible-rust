@@ -57,6 +57,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sites::routes())
         .merge(crate::share::routes())
         .merge(crate::io_routes::routes())
+        .merge(crate::segments::routes())
         .route("/js/{file}", get(crate::static_files::tracker))
         .route("/{domain}/export", get(crate::csv_export::export))
         .route(
@@ -238,10 +239,32 @@ pub(crate) async fn build_query(
         _ => period::resolve(period, p.get("date").map(String::as_str), today)
             .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?,
     };
-    let filters = parse_filters(p.get("filters").map(String::as_str).unwrap_or(""))
-        .map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    // `segment==1|2` (dashboard segment filter) is expanded from the saved segment's filters.
+    let raw_filters = p.get("filters").map(String::as_str).unwrap_or("");
+    let (seg_parts, rest): (Vec<&str>, Vec<&str>) = raw_filters
+        .split(';')
+        .filter(|x| !x.trim().is_empty())
+        .partition(|x| x.trim_start().starts_with("segment=="));
+    let mut filters =
+        parse_filters(&rest.join(";")).map_err(|e| err(StatusCode::BAD_REQUEST, e.0))?;
+    if !seg_parts.is_empty() {
+        let ids: Vec<i64> = seg_parts
+            .iter()
+            .flat_map(|x| x.trim()["segment==".len()..].split('|'))
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        let goals = sql::load_goals(&st.pool, site.id)
+            .await
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        filters.extend(
+            crate::query_v2::segment_filters(&st.pool, site.id, &ids, &goals)
+                .await
+                .map_err(|e| err(StatusCode::BAD_REQUEST, e))?,
+        );
+    }
     let wants_goals = filters
         .iter()
+        .flat_map(|f| f.leaves(true))
         .any(|f| f.column == pl_stats::query::Column::Goal)
         || p.get("property").is_some_and(|x| x == "event:goal");
     let goals = if wants_goals {
