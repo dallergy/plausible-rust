@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { sites as api, type SiteSummary } from '../lib/api';
 import { fmtNum } from '../lib/format';
-import { useResource } from '../lib/hooks';
+import { useNarrow, useResource } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
 import { Dialog, ErrorNote, Field, Icon, TopBar, toast } from '../components/ui';
 import { Sparkline } from '../components/Chart';
@@ -15,17 +15,18 @@ export function Sites({ initials, adding }: { initials?: string; adding?: boolea
   useEffect(() => { document.title = 'My sites · Analytics'; }, []);
   const shown = (list.data || []).filter((s) => s.domain.includes(q.trim().toLowerCase()))
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.domain.localeCompare(b.domain));
+  const narrow = useNarrow();
   const setV = (v: 'grid' | 'list') => { setView(v); localStorage.setItem('pl-sites-view', v); };
 
   return <>
     <TopBar initials={initials}><span style={{ fontWeight: 600 }}>Analytics</span></TopBar>
     <main class="page" style={{ paddingTop: 32, gap: 20 }}>
-      <div class="row-flex" style={{ alignItems: 'flex-end', gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 240 }}><h1 class="page-title">My sites</h1><div class="muted">Visitors in the last 24 hours</div></div>
-        <label class="btn" style={{ minWidth: 240, justifyContent: 'flex-start', color: 'var(--muted)', cursor: 'text', fontWeight: 400 }}><Icon name="search" size={15} />
+      <div class="row-flex sites-head" style={{ alignItems: 'flex-end', gap: 12 }}>
+        <div class="sites-title"><h1 class="page-title">My sites</h1><div class="muted">Visitors in the last 24 hours</div></div>
+        <label class="btn sites-search" style={{ minWidth: 240, justifyContent: 'flex-start', color: 'var(--muted)', cursor: 'text', fontWeight: 400 }}><Icon name="search" size={15} />
           <input aria-label="Search sites" placeholder="Search sites" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} style={{ flex: 1, border: 0, outline: 0, background: 'transparent', color: 'var(--ink)' }} /></label>
-        <div class="seg" role="group" aria-label="Layout"><button aria-pressed={view === 'grid'} onClick={() => setV('grid')}>Grid</button><button aria-pressed={view === 'list'} onClick={() => setV('list')}>List</button></div>
-        <Link class="btn btn-primary" href="/sites/new" style={{ textDecoration: 'none' }}><Icon name="plus" size={15} stroke={2.2} />Add website</Link>
+        <div class="seg hide-sm" role="group" aria-label="Layout"><button aria-pressed={view === 'grid'} onClick={() => setV('grid')}>Grid</button><button aria-pressed={view === 'list'} onClick={() => setV('list')}>List</button></div>
+        <Link class="btn btn-primary sites-add" href="/sites/new" style={{ textDecoration: 'none' }}><Icon name="plus" size={15} stroke={2.2} />Add website</Link>
       </div>
 
       {(inv.data || []).map((i) => <div key={i.invitation_id} class="card notice" style={{ borderRadius: 14 }}>
@@ -42,7 +43,7 @@ export function Sites({ initials, adding }: { initials?: string; adding?: boolea
           <div style={{ marginBottom: 16 }}>It takes a minute: add the domain, paste one script tag, and visits start showing up.</div>
           <Link class="btn btn-primary" href="/sites/new" style={{ textDecoration: 'none' }}>Add website</Link></div> :
         shown.length === 0 ? <div class="empty">No sites match that search.</div> :
-        view === 'grid' ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>{shown.map((s) => <SiteCard key={s.domain} s={s} onPin={list.refresh} />)}</div> :
+        (narrow || view === 'grid') ? <div class="sites-grid">{shown.map((s) => <SiteCard key={s.domain} s={s} onPin={list.refresh} />)}</div> :
         <div class="card" style={{ padding: 8, overflowX: 'auto' }}><div style={{ minWidth: 600 }}>{shown.map((s) => <SiteRow key={s.domain} s={s} />)}</div></div>}
     </main>
     {adding && <AddSite onClose={() => navigate('/sites')} onCreated={list.refresh} />}
@@ -55,7 +56,7 @@ const initial = (d: string) => d.replace(/^www\./, '')[0]?.toUpperCase();
 
 function SiteCard({ s, onPin }: { s: SiteSummary; onPin: () => void }) {
   return <div class="card site-card" style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 14, padding: 18 }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+    <div class="sc-head" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
       <span aria-hidden="true" class="cc" style={{ width: 28, height: 28, borderRadius: 7, fontSize: 12 }}>{initial(s.domain)}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <Link href={`/${encodeURIComponent(s.domain)}`} class="stretched" style={{ fontWeight: 600, color: 'var(--ink)', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.domain}</Link>
@@ -63,8 +64,8 @@ function SiteCard({ s, onPin }: { s: SiteSummary; onPin: () => void }) {
       </div>
       <button class="btn btn-ghost btn-sm" style={{ position: 'relative', zIndex: 2 }} aria-pressed={!!s.pinned} onClick={() => api.pin(s.domain, !s.pinned).then(onPin)}>{s.pinned ? 'Pinned' : 'Pin'}</button>
     </div>
-    <Sparkline values={s.series || []} />
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+    <div class="sc-spark"><Sparkline values={s.series || []} /></div>
+    <div class="sc-num" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
       <span class="num display" style={{ fontSize: 24, fontWeight: 600 }}>{fmtNum(s.visitors_24h ?? 0)}</span><span class="muted">visitors</span>
       <div class="spacer" /><span class="num" style={{ fontWeight: 500, fontSize: 13, color: dcol(s.change) }}>{delta(s.change)}</span>
     </div>

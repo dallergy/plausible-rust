@@ -144,3 +144,69 @@ h1, h2, h3 { margin: 0; }
 .stretched::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
 .kpi:hover { background: var(--line2) !important; }
 @media (max-width: 960px) { .auth-aside { display: none !important; } }
+
+/* Layout pieces that used to be inline, so the phone layout can change them. */
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); border-bottom: 1px solid var(--line); }
+.kpi { position: relative; text-align: left; border: 0; border-right: 1px solid var(--line2); background: transparent; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kpi-label { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.kpi-val { font-size: 28px; line-height: 1.1; font-weight: 600; }
+.kpi-ch { font-size: 12.5px; font-weight: 500; }
+.kpi-bar { position: absolute; left: 20px; right: 20px; bottom: 0; height: 2px; border-radius: 2px; }
+.chart-box { padding: 18px 20px 14px; }
+.sites-title { flex: 1; min-width: 240px; }
+.sites-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.show-sm { display: none !important; }
+
+/* Phones: follow Plausible's mobile structure (one compact header row, a date menu,
+   dense top stats, stacked reports, a section picker in settings). */
+@media (max-width: 640px) {
+  .hide-sm { display: none !important; }
+  .show-sm { display: revert !important; }
+  div.show-sm { display: block !important; }
+  .lbl { display: none; }
+
+  .topbar-in { padding: 10px 12px; gap: 4px; flex-wrap: nowrap; }
+  .topbar-in > * { flex-shrink: 0; }
+  .topbar-in .site-switcher, .topbar-in > :nth-child(2) { flex-shrink: 1; min-width: 0; }
+  .live-btn { padding: 0 8px; gap: 6px; }
+  .icon-sm { width: 36px; padding: 0; justify-content: center; }
+
+  .page { padding: 12px; gap: 12px; }
+  .page-title { font-size: 26px; }
+  .dash-controls { flex-wrap: nowrap; }
+  .dash-controls .chip { display: none; }
+
+  .kpi-grid { grid-template-columns: repeat(3, 1fr); }
+  .kpi { padding: 12px 12px 12px; gap: 2px; border-bottom: 1px solid var(--line2); }
+  .kpi:nth-child(3n) { border-right: 0; }
+  .kpi-label { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-val { font-size: 21px; }
+  .kpi-ch { font-size: 11.5px; }
+  .kpi-bar { left: 12px; right: 12px; }
+  .chart-box { padding: 14px 12px 10px; }
+
+  .grid-panels { gap: 12px; }
+  .grid-panels > .card, .card.conv { padding: 14px 10px 8px !important; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { flex-shrink: 0; }
+  .col-head { gap: 8px; padding: 0 8px 6px; }
+  .col-head > span + span, .bar-row > span.num { width: 54px !important; flex: none; font-size: 13px; }
+  .bar-row { gap: 8px; padding: 0 8px; }
+
+  .sites-head { flex-wrap: wrap; align-items: center !important; }
+  .sites-title { flex: 1 1 auto; min-width: 0; }
+  .sites-search { order: 3; flex: 1 1 100%; min-width: 0 !important; }
+  .sites-grid { grid-template-columns: 1fr; gap: 10px; }
+  .site-card { display: grid !important; grid-template-columns: 1fr 46%; align-items: end; gap: 10px 12px !important; padding: 14px !important; }
+  .sc-head { grid-column: 1 / -1; }
+  .sc-num { grid-row: 2; grid-column: 1; }
+  .sc-spark { grid-row: 2; grid-column: 2; }
+  .sc-spark svg { height: 40px !important; }
+
+  .split { gap: 12px; }
+  .nav-select { width: 100%; }
+  .overlay { padding: 16px 10px; }
+}
+.conv-table { min-width: 520px; }
+@media (max-width: 640px) { .conv-table { min-width: 0; } }

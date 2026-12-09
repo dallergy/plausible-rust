@@ -29,7 +29,7 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
   const max = Math.max(1, ...rows.map((r) => Number(r.visitors) || 0));
   const settings = `/${encodeURIComponent(ctx.domain)}/settings/`;
 
-  return <section class="card" aria-label="Conversions" style={{ padding: 16 }}>
+  return <section class="card conv" aria-label="Conversions" style={{ padding: 16 }}>
     <div class="row-flex" style={{ marginBottom: 12 }}>
       <h2 class="display" style={{ margin: '0 8px 0 4px', fontSize: 15, fontWeight: 600 }}>{tab === 'goals' ? 'Goal conversions' : tab === 'props' ? 'Custom properties' : 'Funnels'}</h2>
       {tab === 'props' && (propKeys.data?.length ?? 0) > 0 && <select class="select" aria-label="Property" value={key} onChange={(e) => setProp((e.target as HTMLSelectElement).value)} style={{ height: 28, width: 'auto', padding: '0 8px', fontSize: 12.5 }}>{propKeys.data!.map((k) => <option key={k}>{k}</option>)}</select>}
@@ -44,7 +44,7 @@ export function Conversions({ ctx }: { ctx: DashCtx }) {
       <ErrorNote error={listRes.error} />
       {tab === 'props' && propKeys.data && propKeys.data.length === 0 ? <Empty text="No custom properties yet." link={ctx.shared ? undefined : settings + 'properties'} linkText="Add a property" /> :
         listRes.loading && !listRes.data ? (listRes.error ? null : <Skeleton rows={4} />) : rows.length === 0 ? <Empty text={tab === 'goals' ? 'No goal conversions in this period.' : 'No values in this period.'} link={tab === 'goals' && !ctx.shared ? settings + 'goals' : undefined} linkText="Set up goals" /> :
-        <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 520 }}>
+        <div style={{ overflowX: 'auto' }}><div class="conv-table">
           <div class="col-head"><span style={{ flex: 1 }}>{tab === 'goals' ? 'Goal' : key}</span><span style={{ width: 96, textAlign: 'right' }}>Uniques</span><span style={{ width: 96, textAlign: 'right' }}>Total</span>{rows.some((r) => r.total_revenue != null) && <span style={{ width: 110, textAlign: 'right' }}>Revenue</span>}<span style={{ width: 72, textAlign: 'right' }}>CR</span></div>
           {rows.map((r, i) => <button key={i} class="bar-row" style={{ height: 40 }} onClick={() => ctx.addFilter({ key: tab === 'goals' ? 'event:goal' : 'event:props:' + key, op: '==', value: String(r[nameKey] ?? '') })}>
             <span class="fill" style={{ width: ((Number(r.visitors) || 0) / max) * 100 + '%' }} />

@@ -16,7 +16,8 @@ export function Account({ me, section, initials, onMe }: { me: Me; section: stri
     <div class="page" style={{ paddingTop: 28 }}>
       <h1 class="page-title" style={{ marginBottom: 8 }}>Account settings</h1>
       <div class="split">
-        <nav aria-label="Account sections">{SECTIONS.map(([k, l]) => <Link key={k} href={`/settings/${k}`} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
+        <select class="select nav-select show-sm" aria-label="Section" value={sec} onChange={(e) => navigate(`/settings/${(e.target as HTMLSelectElement).value}`)}>{SECTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <nav class="hide-sm" aria-label="Account sections">{SECTIONS.map(([k, l]) => <Link key={k} href={`/settings/${k}`} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
         <main>
           {sec === 'preferences' && <Preferences me={me} onMe={onMe} />}
           {sec === 'security' && <Security me={me} onMe={onMe} />}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { share, sites as sitesApi, stats, type Metric, type Site, type StatsQuery } from '../lib/api';
 import { navigate, Link, useLocation } from '../lib/router';
 import { countryName, fmtDate, fmtDuration, fmtNum, fmtPct } from '../lib/format';
-import { useInterval, useOutsideClose, useResource } from '../lib/hooks';
+import { useInterval, useNarrow, useOutsideClose, useResource } from '../lib/hooks';
 import { DIMENSIONS, INTERVALS, INTERVAL_LABEL, RANGES, dimLabel, filtersParam, parseFilters, nowIn, windowParam, windows, type Filter, type RangeKey } from '../lib/query';
 import { Chart, type Point } from '../components/Chart';
 import { Dialog, ErrorNote, Icon, Skeleton, TopBar } from '../components/ui';
@@ -78,29 +78,32 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const ctx: DashCtx = { domain, q, range, addFilter, total, shared: !!shared };
   const rangeTitle = range === 'custom' && custom ? `${fmtDate(custom[0], 'long')} – ${fmtDate(custom[1], 'long')}` : RANGES.find((r) => r.key === range)?.title;
   const [customOpen, setCustomOpen] = useState(false);
+  const narrow = useNarrow();
   if (shared && site.data?.password_required) return <Unlock domain={domain} slug={site.data.slug || ''} onDone={site.refresh} />;
 
   return <>
     <TopBar initials={shared ? undefined : initials}>
       {shared ? <span style={{ fontWeight: 600 }}>{domain}</span> : <SiteSwitcher domain={domain} />}
-      <button class="btn btn-ghost" onClick={() => setParam({ period: 'realtime', date: null, interval: null })} title="Show realtime">
-        <span class="live-dot" /><span class="num"><strong style={{ color: 'var(--ink)', fontWeight: 600 }}>{live ?? '–'}</strong> current visitors</span>
+      <button class="btn btn-ghost live-btn" onClick={() => setParam({ period: 'realtime', date: null, interval: null })} title="Show realtime" aria-label={`${live ?? 0} current visitors, show realtime`}>
+        <span class="live-dot" /><span class="num"><strong style={{ color: 'var(--ink)', fontWeight: 600 }}>{live ?? '–'}</strong><span class="lbl"> current visitors</span></span>
       </button>
-      {!shared && site.data && site.data.role !== 'viewer' && <Link class="btn btn-ghost" href={`/${encodeURIComponent(domain)}/settings/general`}><Icon name="gear" />Settings</Link>}
+      {!shared && site.data && site.data.role !== 'viewer' && <Link class="btn btn-ghost icon-sm" href={`/${encodeURIComponent(domain)}/settings/general`} aria-label="Site settings"><Icon name="gear" /><span class="lbl">Settings</span></Link>}
     </TopBar>
     <main class="page">
       <ErrorNote error={site.error} />
-      <div class="row-flex" style={{ position: 'relative' }}>
+      <div class="row-flex dash-controls" style={{ position: 'relative' }}>
         <FilterMenu ctx={ctx} />
         {filters.map((f, i) => <span class="chip" key={i}>{dimLabel(f.key)} {f.op === '==' ? 'is' : 'is not'} {f.key === 'visit:country' ? countryName(f.value) : f.value}
           <button aria-label={`Remove filter ${dimLabel(f.key)}`} onClick={() => removeFilter(i)}><Icon name="x" size={12} stroke={2.4} /></button></span>)}
         {filters.length > 1 && <button class="link-btn" style={{ color: 'var(--muted)' }} onClick={() => setParam({ f: null })}>Clear all</button>}
         <div class="spacer" />
-        {range !== 'realtime' && range !== 'all' && <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }}>
+        {range !== 'realtime' && range !== 'all' && <label class="btn hide-sm" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }}>
           <input type="checkbox" checked={compare} onChange={() => setParam({ compare: compare ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Compare</label>}
         {site.data?.has_imported_data && <label class="btn" style={{ cursor: 'pointer', color: 'var(--ink2)', fontWeight: 400 }} title="Include data imported from Google Analytics or CSV">
           <input type="checkbox" checked={withImported} onChange={() => setParam({ imported: withImported ? 'off' : null })} style={{ accentColor: 'var(--accent)', margin: 0 }} />Imported data</label>}
-        <div class="seg" role="group" aria-label="Date range">
+        <DateMenu range={range} title={rangeTitle || ''} compare={compare} canCompare={range !== 'realtime' && range !== 'all'}
+          onRange={(k) => setParam({ period: k, date: null, interval: null })} onCustom={() => setCustomOpen(true)} onCompare={() => setParam({ compare: compare ? 'off' : null })} />
+        <div class="seg hide-sm" role="group" aria-label="Date range">
           {RANGES.map((r) => <button key={r.key} aria-pressed={range === r.key} onClick={() => setParam({ period: r.key, date: null, interval: null })}>{r.label}</button>)}
           <button aria-pressed={range === 'custom'} aria-label="Custom range" onClick={() => setCustomOpen(true)}><Icon name="calendar" size={15} /></button>
         </div>
@@ -108,32 +111,32 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
       {customOpen && <CustomRange initial={custom} onClose={() => setCustomOpen(false)} onApply={(a, b) => { setCustomOpen(false); setParam({ period: 'custom', date: `${a},${b}`, interval: null }); }} />}
 
       <section class="card" aria-label="Overview" style={{ overflow: 'hidden' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', borderBottom: '1px solid var(--line)' }}>
+        <div class="kpi-grid">
           {METRICS.map((d) => {
             const v = agg.data?.[d.key]; const ch = v?.change; const good = ch != null && (d.lowerIsBetter ? ch < 0 : ch > 0);
             return <button key={d.key} aria-pressed={metric === d.key} onClick={() => setMetric(d.key)} class="kpi"
-              style={{ position: 'relative', textAlign: 'left', border: 0, borderRight: '1px solid var(--line2)', background: 'transparent', padding: '18px 20px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 12.5, color: 'var(--muted)', fontWeight: 500 }}>{d.label}</span>
+              >
+              <span class="kpi-label">{d.label}</span>
               {agg.loading && !agg.data ? <span class="skeleton" style={{ height: 30, width: 90 }} /> :
-                <span class="num display" style={{ fontSize: 28, lineHeight: 1.1, fontWeight: 600 }}>{v ? d.fmt(Number(v.value)) : '—'}</span>}
-              {compare && <span class="num" style={{ fontSize: 12.5, fontWeight: 500, color: ch == null ? 'var(--muted)' : ch === 0 ? 'var(--muted)' : good ? 'var(--good)' : 'var(--bad)' }}>
-                {ch == null ? 'No previous data' : <>{`${ch > 0 ? '↑' : ch < 0 ? '↓' : ''} ${Math.abs(ch).toFixed(d.key === 'bounce_rate' ? 0 : 1)}${d.key === 'bounce_rate' ? ' pts' : '%'}`} <span style={{ color: 'var(--muted)', fontWeight: 400 }}>vs prev.</span></>}</span>}
-              <span style={{ position: 'absolute', left: 20, right: 20, bottom: 0, height: 2, borderRadius: 2, background: metric === d.key ? 'var(--accent)' : 'transparent' }} />
+                <span class="num display kpi-val">{v ? d.fmt(Number(v.value)) : '—'}</span>}
+              {compare && <span class="num kpi-ch" style={{ color: ch == null ? 'var(--muted)' : ch === 0 ? 'var(--muted)' : good ? 'var(--good)' : 'var(--bad)' }}>
+                {ch == null ? 'No previous data' : <>{`${ch > 0 ? '↑' : ch < 0 ? '↓' : ''} ${Math.abs(ch).toFixed(d.key === 'bounce_rate' ? 0 : 1)}${d.key === 'bounce_rate' ? ' pts' : '%'}`} <span class="lbl" style={{ color: 'var(--muted)', fontWeight: 400 }}>vs prev.</span></>}</span>}
+              <span class="kpi-bar" style={{ background: metric === d.key ? 'var(--accent)' : 'transparent' }} />
             </button>;
           })}
         </div>
-        <div style={{ padding: '18px 20px 14px' }}>
+        <div class="chart-box">
           <div class="row-flex" style={{ gap: 12, marginBottom: 14 }}>
             <strong style={{ fontWeight: 600 }}>{m.label}</strong><span class="muted">{rangeTitle}</span>
             <div class="spacer" />
-            <span style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12.5, color: 'var(--ink2)' }}>
+            <span class="hide-sm" style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12.5, color: 'var(--ink2)' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, height: 2, borderRadius: 2, background: 'var(--accent)' }} />This period</span>
               {compare && <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ width: 14, borderTop: '2px dashed var(--cmp)' }} />Previous period</span>}
             </span>
             {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setParam({ interval: iv })}>{INTERVAL_LABEL[iv]}</button>)}</div>}
           </div>
           <ErrorNote error={series.error || agg.error} />
-          {series.data ? <Chart points={series.data} fmt={m.fmt} label={`${m.label}, ${rangeTitle}`} compare={compare} lowerIsBetter={m.lowerIsBetter} /> : <div class="skeleton" style={{ height: 260 }} />}
+          {series.data ? <Chart points={series.data} fmt={m.fmt} label={`${m.label}, ${rangeTitle}`} compare={compare} lowerIsBetter={m.lowerIsBetter} height={narrow ? 190 : 260} /> : <div class="skeleton" style={{ height: narrow ? 190 : 260 }} />}
         </div>
       </section>
 
@@ -327,5 +330,23 @@ function Unlock({ domain, slug, onDone }: { domain: string; slug: string; onDone
       <label class="field">Password<input class="input" type="password" autoFocus required value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} />{err && <span class="error">{err}</span>}</label>
       <button class="btn btn-primary btn-lg">View dashboard</button>
     </form>
+  </div>;
+}
+
+/** Phones get one "Today ▾" menu instead of the segmented range control, like Plausible's date picker. */
+function DateMenu({ range, title, compare, canCompare, onRange, onCustom, onCompare }: { range: RangeKey; title: string; compare: boolean; canCompare: boolean; onRange: (k: RangeKey) => void; onCustom: () => void; onCompare: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(open, () => setOpen(false));
+  const pick = (fn: () => void) => () => { setOpen(false); fn(); };
+  return <div ref={ref} class="show-sm" style={{ position: 'relative' }}>
+    <button class="btn" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={{ maxWidth: 190 }}>
+      <Icon name="calendar" size={15} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span><Icon name="chevron" size={14} />
+    </button>
+    {open && <div class="pop" role="menu" style={{ top: 42, right: 0, width: 220 }}>
+      {RANGES.map((r) => <button key={r.key} role="menuitemradio" aria-checked={range === r.key} class="menu-item" onClick={pick(() => onRange(r.key))}><span style={{ fontWeight: range === r.key ? 600 : 500 }}>{r.title}</span>{range === r.key && <Icon name="check" size={14} />}</button>)}
+      <button role="menuitemradio" aria-checked={range === 'custom'} class="menu-item" onClick={pick(onCustom)}><span style={{ fontWeight: 500 }}>Custom range…</span></button>
+      {canCompare && <><div style={{ height: 1, background: 'var(--line)', margin: '4px 6px' }} />
+        <button role="menuitemcheckbox" aria-checked={compare} class="menu-item" onClick={pick(onCompare)}><span style={{ fontWeight: 500 }}>Compare to previous period</span>{compare && <Icon name="check" size={14} />}</button></>}
+    </div>}
   </div>;
 }

@@ -19,7 +19,8 @@ export function SiteSettings({ domain, section, initials }: { domain: string; se
     <div class="page" style={{ paddingTop: 28 }}>
       <div style={{ marginBottom: 8 }}><div class="muted" style={{ fontSize: 13 }}>{domain}</div><h1 class="page-title">Site settings</h1></div>
       <div class="split">
-        <nav aria-label="Settings sections">{SECTIONS.map(([k, l]) => <Link key={k} href={base + k} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
+        <select class="select nav-select show-sm" aria-label="Section" value={sec} onChange={(e) => navigate(base + (e.target as HTMLSelectElement).value)}>{SECTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <nav class="hide-sm" aria-label="Settings sections">{SECTIONS.map(([k, l]) => <Link key={k} href={base + k} class={'nav-item' + (k === 'danger-zone' ? ' danger' : '')} aria-current={sec === k ? 'page' : undefined}>{l}</Link>)}</nav>
         <main>
           <ErrorNote error={site.error} />
           {!site.data ? (site.error ? null : <Skeleton h={180} rows={2} />) : <>

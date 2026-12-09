@@ -33,3 +33,11 @@ export function useOutsideClose(open: boolean, close: () => void) {
   }, [open]);
   return ref;
 }
+
+/** True on phone-width screens (matches the 640px breakpoint in styles.css). */
+export function useNarrow(): boolean {
+  const mq = typeof matchMedia === 'function' ? matchMedia('(max-width: 640px)') : null;
+  const [v, setV] = useState(!!mq?.matches);
+  useEffect(() => { if (!mq) return; const f = () => setV(mq.matches); mq.addEventListener('change', f); return () => mq.removeEventListener('change', f); }, []);
+  return v;
+}

@@ -31,7 +31,7 @@ export function TopBar({ children, initials }: { children?: ComponentChildren; i
     <Link href="/sites" aria-label="All sites" style={{ textDecoration: 'none' }}><div class="logo" aria-hidden="true">p</div></Link>
     {children}
     <div class="spacer" />
-    <ThemeToggle />
+    <span class="hide-sm"><ThemeToggle /></span>
     {initials && <Link href="/settings" class="btn btn-icon" aria-label="Account settings" style={{ borderRadius: '50%', width: 34, height: 34, fontSize: 12, fontWeight: 600, color: 'var(--ink2)', background: 'var(--chip)' }}>{initials}</Link>}
   </div></header>;
 }
