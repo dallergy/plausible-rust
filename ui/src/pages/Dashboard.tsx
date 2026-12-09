@@ -84,7 +84,10 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
   const agg = { ...aggRes, data: aggRes.data?.results };
   // The server says which window it compared against; the dashed line uses the same one.
   const cmpWin = compare ? aggRes.data?.comparison : null;
-  const curSeries = useResource(() => stats.timeseries(q, metric, interval), [qKey, metric, interval]);
+  const curRes = useResource(() => stats.timeseriesMeta(q, metric, interval), [qKey, metric, interval]);
+  const curSeries = { data: curRes.data?.results, error: curRes.error };
+  // Imported data is stored per day, so hourly and minute graphs can't show it (same as CE).
+  const importedSkipped = !!curRes.data?.warning;
   const prevSeries = useResource(() => cmpWin ? stats.timeseries({ ...q, period: 'custom', date: `${cmpWin.from},${cmpWin.to}` }, metric, interval).catch(() => []) : Promise.resolve([]),
     [qKey, metric, interval, cmpWin?.from, cmpWin?.to]);
   const series = useMemo((): { data?: Point[]; error?: Error | null } => {
@@ -99,7 +102,7 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
       prev: prev[i] && prev[i][metric] != null ? Number(prev[i][metric]) : null,
       prevLabel: prev[i] ? (interval === 'week' ? 'Week of ' : '') + fmtDate(String(prev[i].date), style as 'day') : '',
     })) };
-  }, [curSeries.data, curSeries.error, prevSeries.data, compare]);
+  }, [curRes.data, curRes.error, prevSeries.data, compare]);
   const [cmpCustomOpen, setCmpCustomOpen] = useState(false);
   const cmpCtl: CompareCtl = { enabled: compare, mode: cmpMode, matchDow, label: cmpLabel, can: canCompare,
     set: (m) => m === 'custom' ? setCmpCustomOpen(true) : setParam({ compare: m, compare_from: null, compare_to: null }),
@@ -200,6 +203,12 @@ export function Dashboard({ domain, initials, shared }: { domain: string; initia
             {ivs.length > 1 && <div class="tabs" role="group" aria-label="Interval" title="Interval (I)">{ivs.map((iv) => <button key={iv} aria-pressed={iv === interval} onClick={() => setInterval_(iv)}>{INTERVAL_LABEL[iv]}</button>)}</div>}
           </div>
           <ErrorNote error={series.error || agg.error} />
+          {importedSkipped && <div class="muted" role="note" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 10 }}>
+            <Icon name="info" size={14} />
+            <span>The totals above include imported data, but imported data is stored per day, so it can't be drawn on an hourly graph.</span>
+            {ivs.includes('date') ? <button class="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => setInterval_('date')}>Show by day</button>
+              : range === 'day' ? <button class="btn btn-ghost" style={{ padding: '2px 8px', fontSize: 12.5 }} onClick={() => setParam({ period: '7d', date: null, interval: null })}>See the last 7 days</button> : null}
+          </div>}
           {series.data ? <Chart points={series.data} fmt={m.fmt} label={`${m.label}, ${rangeTitle}`} compare={compare} lowerIsBetter={m.lowerIsBetter} height={narrow ? 190 : 260} /> : <div class="skeleton" style={{ height: narrow ? 190 : 260 }} />}
         </div>
       </section>
