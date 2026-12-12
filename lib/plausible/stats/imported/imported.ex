@@ -347,7 +347,7 @@ defmodule Plausible.Stats.Imported do
       n = (query.pagination.limit + query.pagination.offset) * 100
 
       q
-      |> QueryBuilder.build_order_by(query)
+      |> QueryBuilder.build_order_by(query, tie_breakers: false)
       |> limit(^n)
     else
       q

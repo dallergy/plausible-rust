@@ -32,12 +32,18 @@ defmodule Plausible.TestUtils.ClickhouseDump do
         values ++ [acquisition_channel(Enum.zip(columns, values))]
       end)
 
-    Copy.copy!(
-      Plausible.IngestRepo,
-      table <> "_raw",
-      columns ++ ["acquisition_channel"],
-      Enum.map(rows, &Copy.encode_row/1)
-    )
+    {:ok, _} =
+      Plausible.IngestRepo.transaction(
+        fn ->
+          Copy.copy!(
+            Plausible.IngestRepo,
+            table <> "_raw",
+            columns ++ ["acquisition_channel"],
+            Enum.map(rows, &Copy.encode_row/1)
+          )
+        end,
+        timeout: :infinity
+      )
 
     length(rows)
   end

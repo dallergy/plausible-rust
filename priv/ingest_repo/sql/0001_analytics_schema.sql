@@ -10,6 +10,22 @@
 -- Statements are separated by marker lines (see the migration).
 
 -- statement
+-- Text in the analytics tables sorts and compares bytewise, like ClickHouse
+-- strings (and faster than a linguistic collation). Postgres 17 has a builtin
+-- byte-order collation with Unicode-aware lower()/ILIKE; older versions use "C".
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_collation WHERE collname = 'plausible_bytes'
+                 AND collnamespace = current_schema()::regnamespace) THEN
+    IF EXISTS (SELECT 1 FROM pg_collation WHERE collname = 'pg_c_utf8') THEN
+      CREATE COLLATION plausible_bytes FROM pg_c_utf8;
+    ELSE
+      CREATE COLLATION plausible_bytes FROM "C";
+    END IF;
+  END IF;
+END $$
+
+-- statement
 CREATE TABLE IF NOT EXISTS location_data (
     type text NOT NULL,
     id   text NOT NULL,
@@ -28,7 +44,8 @@ CREATE TABLE IF NOT EXISTS location_data_version (
 -- A plain SQL function so the planner can inline it.
 CREATE OR REPLACE FUNCTION location_name(loc_type text, loc_id text)
 RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$
-  SELECT COALESCE((SELECT name FROM location_data WHERE type = loc_type AND id = loc_id), '')
+  SELECT COALESCE((SELECT name FROM location_data
+                    WHERE type = loc_type AND id = (loc_id COLLATE "default")), '')
 $$
 
 -- statement
@@ -43,30 +60,30 @@ CREATE TABLE IF NOT EXISTS events_v2_raw (
     scroll_depth               smallint    NOT NULL DEFAULT 0,
     revenue_reporting_amount   numeric(18, 3),
     revenue_source_amount      numeric(18, 3),
-    name                       text        NOT NULL,
-    hostname                   text        NOT NULL DEFAULT '',
-    pathname                   text        NOT NULL DEFAULT '',
-    referrer                   text        NOT NULL DEFAULT '',
-    referrer_source            text        NOT NULL DEFAULT '',
-    click_id_param             text        NOT NULL DEFAULT '',
-    utm_medium                 text        NOT NULL DEFAULT '',
-    utm_source                 text        NOT NULL DEFAULT '',
-    utm_campaign               text        NOT NULL DEFAULT '',
-    utm_content                text        NOT NULL DEFAULT '',
-    utm_term                   text        NOT NULL DEFAULT '',
-    country_code               text        NOT NULL DEFAULT '',
-    subdivision1_code          text        NOT NULL DEFAULT '',
-    subdivision2_code          text        NOT NULL DEFAULT '',
-    screen_size                text        NOT NULL DEFAULT '',
-    operating_system           text        NOT NULL DEFAULT '',
-    operating_system_version   text        NOT NULL DEFAULT '',
-    browser                    text        NOT NULL DEFAULT '',
-    browser_version            text        NOT NULL DEFAULT '',
-    revenue_reporting_currency text        NOT NULL DEFAULT '',
-    revenue_source_currency    text        NOT NULL DEFAULT '',
-    acquisition_channel        text        NOT NULL DEFAULT '',
-    "meta.key"                 text[]      NOT NULL DEFAULT '{}',
-    "meta.value"               text[]      NOT NULL DEFAULT '{}'
+    name                       text COLLATE plausible_bytes        NOT NULL,
+    hostname                   text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    pathname                   text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    referrer                   text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    referrer_source            text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    click_id_param             text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_medium                 text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_source                 text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_campaign               text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_content                text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_term                   text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    country_code               text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    subdivision1_code          text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    subdivision2_code          text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    screen_size                text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    operating_system           text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    operating_system_version   text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    browser                    text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    browser_version            text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    revenue_reporting_currency text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    revenue_source_currency    text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    acquisition_channel        text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    "meta.key"                 text[] COLLATE plausible_bytes      NOT NULL DEFAULT '{}',
+    "meta.value"               text[] COLLATE plausible_bytes      NOT NULL DEFAULT '{}'
 ) PARTITION BY RANGE (timestamp)
 
 -- statement
@@ -112,30 +129,30 @@ CREATE TABLE IF NOT EXISTS sessions_v2_raw (
     city_geoname_id          integer     NOT NULL DEFAULT 0,
     sign                     smallint    NOT NULL DEFAULT 1,
     is_bounce                smallint    NOT NULL DEFAULT 0,
-    hostname                 text        NOT NULL DEFAULT '',
-    entry_page               text        NOT NULL DEFAULT '',
-    exit_page                text        NOT NULL DEFAULT '',
-    exit_page_hostname       text        NOT NULL DEFAULT '',
-    referrer                 text        NOT NULL DEFAULT '',
-    referrer_source          text        NOT NULL DEFAULT '',
-    click_id_param           text        NOT NULL DEFAULT '',
-    utm_medium               text        NOT NULL DEFAULT '',
-    utm_source               text        NOT NULL DEFAULT '',
-    utm_campaign             text        NOT NULL DEFAULT '',
-    utm_content              text        NOT NULL DEFAULT '',
-    utm_term                 text        NOT NULL DEFAULT '',
-    country_code             text        NOT NULL DEFAULT '',
-    subdivision1_code        text        NOT NULL DEFAULT '',
-    subdivision2_code        text        NOT NULL DEFAULT '',
-    screen_size              text        NOT NULL DEFAULT '',
-    operating_system         text        NOT NULL DEFAULT '',
-    operating_system_version text        NOT NULL DEFAULT '',
-    browser                  text        NOT NULL DEFAULT '',
-    browser_version          text        NOT NULL DEFAULT '',
-    transferred_from         text        NOT NULL DEFAULT '',
-    acquisition_channel      text        NOT NULL DEFAULT '',
-    "entry_meta.key"         text[]      NOT NULL DEFAULT '{}',
-    "entry_meta.value"       text[]      NOT NULL DEFAULT '{}',
+    hostname                 text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    entry_page               text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    exit_page                text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    exit_page_hostname       text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    referrer                 text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    referrer_source          text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    click_id_param           text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_medium               text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_source               text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_campaign             text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_content              text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    utm_term                 text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    country_code             text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    subdivision1_code        text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    subdivision2_code        text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    screen_size              text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    operating_system         text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    operating_system_version text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    browser                  text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    browser_version          text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    transferred_from         text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    acquisition_channel      text COLLATE plausible_bytes        NOT NULL DEFAULT '',
+    "entry_meta.key"         text[] COLLATE plausible_bytes      NOT NULL DEFAULT '{}',
+    "entry_meta.value"       text[] COLLATE plausible_bytes      NOT NULL DEFAULT '{}',
     -- ClickHouse kept every version of a session and collapsed them with `sign`.
     -- Postgres keeps one row per session and updates it in place (upsert).
     PRIMARY KEY (site_id, session_id, start)
@@ -235,10 +252,10 @@ CREATE TABLE IF NOT EXISTS imported_visitors (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_sources (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    source text NOT NULL DEFAULT '', channel text NOT NULL DEFAULT '', referrer text NOT NULL DEFAULT '',
-    utm_source text NOT NULL DEFAULT '', utm_medium text NOT NULL DEFAULT '',
-    utm_campaign text NOT NULL DEFAULT '', utm_content text NOT NULL DEFAULT '',
-    utm_term text NOT NULL DEFAULT '',
+    source text COLLATE plausible_bytes NOT NULL DEFAULT '', channel text COLLATE plausible_bytes NOT NULL DEFAULT '', referrer text COLLATE plausible_bytes NOT NULL DEFAULT '',
+    utm_source text COLLATE plausible_bytes NOT NULL DEFAULT '', utm_medium text COLLATE plausible_bytes NOT NULL DEFAULT '',
+    utm_campaign text COLLATE plausible_bytes NOT NULL DEFAULT '', utm_content text COLLATE plausible_bytes NOT NULL DEFAULT '',
+    utm_term text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, visits bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, pageviews bigint NOT NULL DEFAULT 0,
     bounces bigint NOT NULL DEFAULT 0
@@ -247,7 +264,7 @@ CREATE TABLE IF NOT EXISTS imported_sources (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_pages (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    hostname text NOT NULL DEFAULT '', page text NOT NULL DEFAULT '',
+    hostname text COLLATE plausible_bytes NOT NULL DEFAULT '', page text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visits bigint NOT NULL DEFAULT 0, visitors bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0, exits bigint NOT NULL DEFAULT 0,
     total_scroll_depth bigint NOT NULL DEFAULT 0, total_scroll_depth_visits bigint NOT NULL DEFAULT 0,
@@ -257,7 +274,7 @@ CREATE TABLE IF NOT EXISTS imported_pages (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_entry_pages (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    entry_page text NOT NULL DEFAULT '',
+    entry_page text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, entrances bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -266,7 +283,7 @@ CREATE TABLE IF NOT EXISTS imported_entry_pages (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_exit_pages (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    exit_page text NOT NULL DEFAULT '',
+    exit_page text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, visit_duration bigint NOT NULL DEFAULT 0,
     exits bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -275,14 +292,14 @@ CREATE TABLE IF NOT EXISTS imported_exit_pages (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_custom_events (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    name text NOT NULL DEFAULT '', link_url text NOT NULL DEFAULT '', path text NOT NULL DEFAULT '',
+    name text COLLATE plausible_bytes NOT NULL DEFAULT '', link_url text COLLATE plausible_bytes NOT NULL DEFAULT '', path text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, events bigint NOT NULL DEFAULT 0
 )
 
 -- statement
 CREATE TABLE IF NOT EXISTS imported_devices (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    device text NOT NULL DEFAULT '',
+    device text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, visits bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -291,7 +308,7 @@ CREATE TABLE IF NOT EXISTS imported_devices (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_browsers (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    browser text NOT NULL DEFAULT '', browser_version text NOT NULL DEFAULT '',
+    browser text COLLATE plausible_bytes NOT NULL DEFAULT '', browser_version text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, visits bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -300,7 +317,7 @@ CREATE TABLE IF NOT EXISTS imported_browsers (
 -- statement
 CREATE TABLE IF NOT EXISTS imported_operating_systems (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    operating_system text NOT NULL DEFAULT '', operating_system_version text NOT NULL DEFAULT '',
+    operating_system text COLLATE plausible_bytes NOT NULL DEFAULT '', operating_system_version text COLLATE plausible_bytes NOT NULL DEFAULT '',
     visitors bigint NOT NULL DEFAULT 0, visits bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -310,7 +327,7 @@ CREATE TABLE IF NOT EXISTS imported_operating_systems (
 -- Imported tables: written once per import, read by (site_id, date range),
 -- deleted by (site_id, import_id). One composite index each covers all three.
 DO $$
-DECLARE t text;
+DECLARE t text; c text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['imported_visitors', 'imported_sources', 'imported_pages',
     'imported_entry_pages', 'imported_exit_pages', 'imported_custom_events',
@@ -318,8 +335,14 @@ BEGIN
   LOOP
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (site_id, date, import_id)', t || '_site_date', t);
     EXECUTE format('CREATE INDEX IF NOT EXISTS %I ON %I (site_id, import_id)', t || '_site_import', t);
-    -- tables adopted from an older database may lack the default
+    -- tables adopted from an older database may lack the default and collation
     EXECUTE format('ALTER TABLE %I ALTER COLUMN import_id SET DEFAULT 0', t);
+    FOR c IN SELECT column_name FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = t
+               AND data_type = 'text' AND collation_name IS DISTINCT FROM 'plausible_bytes'
+    LOOP
+      EXECUTE format('ALTER TABLE %I ALTER COLUMN %I TYPE text COLLATE plausible_bytes', t, c);
+    END LOOP;
   END LOOP;
 END $$
 
@@ -341,7 +364,7 @@ END $$
 -- statement
 CREATE TABLE IF NOT EXISTS imported_locations_raw (
     site_id bigint NOT NULL, import_id bigint NOT NULL DEFAULT 0, date date NOT NULL,
-    country text NOT NULL DEFAULT '', region text NOT NULL DEFAULT '', city bigint NOT NULL DEFAULT 0,
+    country text COLLATE plausible_bytes NOT NULL DEFAULT '', region text COLLATE plausible_bytes NOT NULL DEFAULT '', city bigint NOT NULL DEFAULT 0,
     visitors bigint NOT NULL DEFAULT 0, visits bigint NOT NULL DEFAULT 0,
     visit_duration bigint NOT NULL DEFAULT 0, bounces bigint NOT NULL DEFAULT 0,
     pageviews bigint NOT NULL DEFAULT 0
@@ -349,6 +372,18 @@ CREATE TABLE IF NOT EXISTS imported_locations_raw (
 
 -- statement
 ALTER TABLE imported_locations_raw ALTER COLUMN import_id SET DEFAULT 0
+
+-- statement
+DO $$
+DECLARE c text;
+BEGIN
+  FOR c IN SELECT column_name FROM information_schema.columns
+           WHERE table_schema = current_schema() AND table_name = 'imported_locations_raw'
+             AND data_type = 'text' AND collation_name IS DISTINCT FROM 'plausible_bytes'
+  LOOP
+    EXECUTE format('ALTER TABLE imported_locations_raw ALTER COLUMN %I TYPE text COLLATE plausible_bytes', c);
+  END LOOP;
+END $$
 
 -- statement
 CREATE INDEX IF NOT EXISTS imported_locations_raw_site_date ON imported_locations_raw (site_id, date, import_id)

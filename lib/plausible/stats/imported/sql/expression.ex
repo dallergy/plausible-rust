@@ -353,7 +353,7 @@ defmodule Plausible.Stats.Imported.SQL.Expression do
           CASE WHEN COALESCE(?, 0) + COALESCE(?, 0) > 0
             THEN round((COALESCE(?, 0) + COALESCE(?, 0) * COALESCE(?, 0))::numeric
               / (COALESCE(?, 0) + COALESCE(?, 0)), 2)::float8
-            ELSE 0 END
+            ELSE 0::float8 END
           """,
           s.__internal_visits,
           i.__internal_visits,
@@ -373,8 +373,8 @@ defmodule Plausible.Stats.Imported.SQL.Expression do
           """
           CASE WHEN COALESCE(?, 0) + COALESCE(?, 0) > 0
             THEN round(100 * (COALESCE(?, 0) + (COALESCE(?, 0) * COALESCE(?, 0)::float8 / 100))
-              / (COALESCE(?, 0) + COALESCE(?, 0)))::bigint
-            ELSE 0 END
+              / (COALESCE(?, 0) + COALESCE(?, 0)))
+            ELSE 0::float8 END
           """,
           s.__internal_visits,
           i.__internal_visits,
@@ -394,8 +394,8 @@ defmodule Plausible.Stats.Imported.SQL.Expression do
           """
           CASE WHEN COALESCE(?, 0) + COALESCE(?, 0) > 0
             THEN round((COALESCE(?, 0) + COALESCE(?, 0) * COALESCE(?, 0))::float8
-              / (COALESCE(?, 0) + COALESCE(?, 0)))::bigint
-            ELSE 0 END
+              / (COALESCE(?, 0) + COALESCE(?, 0)))
+            ELSE 0::float8 END
           """,
           s.__internal_visits,
           i.__internal_visits,

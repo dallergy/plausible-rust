@@ -27,14 +27,18 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
     |> select_total_rows(query.include.total_rows)
   end
 
-  def build_order_by(q, query) do
+  def build_order_by(q, query, opts \\ []) do
     order_by = query.order_by || []
     ordered = Enum.map(order_by, fn {metric_or_dimension, _} -> metric_or_dimension end)
 
     # Postgres returns rows with equal sort keys in no particular order (ClickHouse
     # happens to be stable here), so break ties by the dimensions, ascending.
     tie_breakers =
-      for dimension <- query.dimensions, dimension not in ordered, do: {dimension, :asc}
+      if Keyword.get(opts, :tie_breakers, true) do
+        for dimension <- query.dimensions, dimension not in ordered, do: {dimension, :asc}
+      else
+        []
+      end
 
     Enum.reduce(order_by ++ tie_breakers, q, &build_order_by(&2, query, &1))
   end
@@ -263,7 +267,14 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
   # Metrics that ClickHouse returns as NULL when there is no data. A row
   # missing from one side of a join gives NULL in Postgres but the column
   # default (0) in ClickHouse, so every other metric falls back to 0.
-  @nullable_metrics [:time_on_page, :scroll_depth, :exit_rate, :total_revenue, :average_revenue]
+  @nullable_metrics [
+    :time_on_page,
+    :scroll_depth,
+    :exit_rate,
+    :percentage,
+    :total_revenue,
+    :average_revenue
+  ]
 
   defp select_join_metrics(q, query, metrics) do
     Enum.reduce(metrics, q, fn
