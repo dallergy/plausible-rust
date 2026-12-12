@@ -169,3 +169,57 @@ jobs:
             $(printf "${IMAGE}@sha256:%s " *)
 
       - run: docker buildx imagetools inspect ${IMAGE}:latest
+
+  smoke:
+    name: Smoke test published image (docker compose)
+    needs: publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start docker compose
+        run: |
+          cat > .env <<ENV
+          BASE_URL=http://localhost:8000
+          SECRET_KEY_BASE=$(openssl rand -base64 48 | tr -d '\n')
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          PG_SHARED_BUFFERS=256MB
+          ENV
+          docker compose up -d
+
+      - name: Wait until the app is ready
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/api/system/health/ready; then exit 0; fi
+            sleep 5
+          done
+          docker compose logs plausible
+          exit 1
+
+      - name: Ingest an event and read it back
+        run: |
+          docker compose exec -T plausible /app/bin/plausible rpc '
+            pw = "Smoke-test-password-#{System.unique_integer([:positive])}"
+            user = Plausible.Repo.insert!(Plausible.Auth.User.new(%{name: "Smoke", email: "smoke@example.com", password: pw, password_confirmation: pw}))
+            {:ok, _} = Plausible.Sites.create(user, %{"domain" => "smoke.example.com", "timezone" => "UTC"})
+            IO.puts("site created")
+          '
+          # the site cache picks up new sites within a minute, so keep sending
+          for i in $(seq 1 30); do
+            curl -sS -X POST http://localhost:8000/api/event \
+              -H 'Content-Type: application/json' \
+              -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \
+              -H 'X-Forwarded-For: 8.8.8.8' \
+              -d '{"n":"pageview","u":"https://smoke.example.com/hello","d":"smoke.example.com"}'
+            sleep 5
+            n=$(docker compose exec -T postgres psql -U plausible -d plausible -tAc \
+              "SELECT count(*) FROM events_v2 e JOIN sessions_v2 s USING (site_id, session_id) WHERE e.pathname = '/hello'")
+            echo " stored: $n"
+            if [ "$n" -ge 1 ]; then exit 0; fi
+          done
+          docker compose logs plausible
+          exit 1
+
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 100
