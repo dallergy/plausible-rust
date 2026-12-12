@@ -6,7 +6,7 @@ test.describe('legacy custom properties support', () => {
     await expectPlausibleInAction(page, {
       action: async () => {
         await page.goto('/legacy-pageview-properties.html')
-        await page.locator('#custom-event-button').click()
+        await page.click('#custom-event-button')
       },
       expectedRequests: [
         { n: 'pageview', p: { author: 'John', foo: 'bar' } },
@@ -19,7 +19,7 @@ test.describe('legacy custom properties support', () => {
     await expectPlausibleInAction(page, {
       action: async () => {
         await page.goto('/legacy-custom-properties.html')
-        await page.locator('#custom-props-button').click()
+        await page.click('#custom-props-button')
       },
       expectedRequests: [{ n: 'Props event', p: { type: 'props' } }],
       shouldIgnoreRequest: isPageviewEvent
@@ -30,7 +30,7 @@ test.describe('legacy custom properties support', () => {
     await expectPlausibleInAction(page, {
       action: async () => {
         await page.goto('/legacy-custom-properties.html')
-        await page.locator('#custom-meta-button').click()
+        await page.click('#custom-meta-button')
       },
       expectedRequests: [{ n: 'Meta event', m: '{"type":"meta"}' }],
       shouldIgnoreRequest: isPageviewEvent

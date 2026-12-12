@@ -9,19 +9,19 @@ test.describe('manual extension', () => {
     await page.goto('/manual.html')
 
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#pageview-trigger').click(),
+      action: () => page.click('#pageview-trigger'),
       expectedRequests: [
         { n: 'pageview', u: `${LOCAL_SERVER_ADDR}/manual.html` }
       ]
     })
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#custom-event-trigger').click(),
+      action: () => page.click('#custom-event-trigger'),
       expectedRequests: [
         { n: 'CustomEvent', u: `${LOCAL_SERVER_ADDR}/manual.html` }
       ]
     })
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#custom-event-trigger-custom-url').click(),
+      action: () => page.click('#custom-event-trigger-custom-url'),
       expectedRequests: [
         { n: 'CustomEvent', u: `https://example.com/custom/location` }
       ]
@@ -34,19 +34,19 @@ test.describe('manual extension', () => {
     await page.goto('/manual.html')
 
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#pageview-trigger-custom-url').click(),
+      action: () => page.click('#pageview-trigger-custom-url'),
       expectedRequests: [
         { n: 'pageview', u: `https://example.com/custom/location` }
       ]
     })
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#custom-event-trigger').click(),
+      action: () => page.click('#custom-event-trigger'),
       expectedRequests: [
         { n: 'CustomEvent', u: `${LOCAL_SERVER_ADDR}/manual.html` }
       ]
     })
     await expectPlausibleInAction(page, {
-      action: () => page.locator('#custom-event-trigger-custom-url').click(),
+      action: () => page.click('#custom-event-trigger-custom-url'),
       expectedRequests: [
         { n: 'CustomEvent', u: `https://example.com/custom/location` }
       ]

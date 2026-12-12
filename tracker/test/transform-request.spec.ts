@@ -11,7 +11,6 @@ import {
   switchByMode
 } from './support/test-utils'
 import { test, expect } from '@playwright/test'
-import type { PlausibleRequestPayload } from '../npm_package/plausible'
 import { ScriptConfig } from './support/types'
 import { LOCAL_SERVER_ADDR } from './support/server'
 
@@ -64,7 +63,7 @@ for (const mode of ['web', 'esm']) {
     }, { testId }) => {
       const config = {
         ...DEFAULT_CONFIG,
-        transformRequest: (payload: PlausibleRequestPayload) => {
+        transformRequest: (payload) => {
           if (payload.n === 'Purchase') {
             return null
           }
@@ -91,7 +90,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('button').click()
+          await page.click('button')
         },
         expectedRequests: [{ n: 'pageview' }],
         refutedRequests: [
@@ -108,7 +107,7 @@ for (const mode of ['web', 'esm']) {
     }, { testId }) => {
       const config = {
         ...DEFAULT_CONFIG,
-        transformRequest: (payload: PlausibleRequestPayload) => {
+        transformRequest: (payload) => {
           return { ...payload, u: '/:masked/path' }
         }
       }
@@ -132,7 +131,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('button').click()
+          await page.click('button')
           await hideAndShowCurrentTab(page, { delay: 200 })
         },
         expectedRequests: [
@@ -148,7 +147,7 @@ for (const mode of ['web', 'esm']) {
     }, { testId }) => {
       const config = {
         ...DEFAULT_CONFIG,
-        transformRequest: (payload: PlausibleRequestPayload) => {
+        transformRequest: (payload) => {
           // @ts-expect-error - defines window.requestCount
           window.requestCount = (window.requestCount ?? 0) + 1
           // @ts-expect-error - window.requestCount is defined
@@ -175,7 +174,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('button').click()
+          await page.click('button')
           await hideAndShowCurrentTab(page, { delay: 200 })
         },
         expectedRequests: [
@@ -194,7 +193,7 @@ for (const mode of ['web', 'esm']) {
         customProperties: () => ({
           author: 'John Smith'
         }),
-        transformRequest: (payload: PlausibleRequestPayload) => {
+        transformRequest: (payload) => {
           return { ...payload, p: { author: 'Jane Doe' } }
         }
       }
@@ -258,7 +257,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('button').click()
+          await page.click('button')
         },
         shouldIgnoreRequest: [isEngagementEvent],
         expectedRequests: ['not an object', 'not an object']
@@ -291,7 +290,7 @@ test.describe(`transformRequest examples from /docs work`, () => {
   test('you can omit automatically tracked url property from tagged link clicks', async ({
     page
   }, { testId }) => {
-    function omitAutomaticUrlProperty(payload: PlausibleRequestPayload) {
+    function omitAutomaticUrlProperty(payload) {
       if (payload.p && payload.p.url) {
         delete payload.p.url
       }
@@ -314,7 +313,7 @@ test.describe(`transformRequest examples from /docs work`, () => {
     await expectPlausibleInAction(page, {
       action: async () => {
         await page.goto(url)
-        await page.locator('a').click()
+        await page.click('a')
       },
       expectedRequests: [
         {
@@ -343,7 +342,7 @@ test.describe(`transformRequest examples from /docs work`, () => {
     test(`you can omit UTM properties from pageview urls (hashBasedRouting: ${hashBasedRouting})`, async ({
       page
     }, { testId }) => {
-      function omitUTMProperties(payload: PlausibleRequestPayload) {
+      function omitUTMProperties(payload) {
         const parts = payload.u.split('?')
         let urlWithoutQuery = parts.shift()
 
@@ -355,7 +354,6 @@ test.describe(`transformRequest examples from /docs work`, () => {
               : urlWithoutQuery
         }
 
-        // @ts-expect-error - split always returns at least one part
         payload.u = urlWithoutQuery
         return payload
       }
@@ -396,7 +394,7 @@ test.describe(`transformRequest examples from /docs work`, () => {
   test('you can track pages using their canonical url', async ({ page }, {
     testId
   }) => {
-    function rewriteUrlToCanonicalUrl(payload: PlausibleRequestPayload) {
+    function rewriteUrlToCanonicalUrl(payload) {
       // Get the canonical URL element
       const canonicalMeta = document.querySelector('link[rel="canonical"]')
       // Use the canonical URL if it exists, falling back on the regular URL when it doesn't.

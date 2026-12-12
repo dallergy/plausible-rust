@@ -87,7 +87,7 @@ test('handles double-initialization of the script with a console.warn', async ({
   ])
 
   await expectPlausibleInAction(page, {
-    action: () => page.locator('button').click(),
+    action: () => page.click('button'),
     expectedRequests: [{ n: 'Purchase', p: { init: 1 } }]
   })
 })

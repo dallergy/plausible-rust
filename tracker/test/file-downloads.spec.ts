@@ -8,7 +8,10 @@ import { expect, test } from '@playwright/test'
 import { LOCAL_SERVER_ADDR } from './support/server'
 import { initializePageDynamically } from './support/initialize-page-dynamically'
 import { ScriptConfig } from './support/types'
-import { mockManyRequests } from './support/mock-many-requests'
+import {
+  mockManyRequests,
+  resolveWithTimestamps
+} from './support/mock-many-requests'
 
 const DEFAULT_CONFIG: ScriptConfig = {
   domain: 'example.com',
@@ -48,7 +51,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('a').click()
+          await page.click('a')
         },
         expectedRequests: [
           {
@@ -93,7 +96,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('a').click()
+          await page.click('a')
         },
         expectedRequests: [
           {
@@ -151,14 +154,14 @@ for (const mode of ['web', 'esm']) {
       })
       await page.goto(url)
       await expectPlausibleInAction(page, {
-        action: () => page.locator(`a[href="${csvFileURL}"]`).click(),
+        action: () => page.click(`a[href="${csvFileURL}"]`),
         expectedRequests: [{ n: 'File Download', p: { url: csvFileURL } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
       await expect(csvMock.getRequestList()).resolves.toHaveLength(1)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator(`a[href="${isoFileURL}"]`).click(),
+        action: () => page.click(`a[href="${isoFileURL}"]`),
         refutedRequests: [{ n: 'File Download' }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -196,7 +199,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         expectedRequests: [
           { n: 'File Download', p: { url: `${LOCAL_SERVER_ADDR}${filePath}` } }
         ],
@@ -233,7 +236,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         expectedRequests: [{ n: 'File Download', p: { url: pdfUrl } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -273,7 +276,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click({ modifiers: ['ControlOrMeta'] }),
+        action: () => page.click('a', { modifiers: ['ControlOrMeta'] }),
         expectedRequests: [{ n: 'File Download', p: { url: pdfUrl } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -310,7 +313,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('span').click(),
+        action: () => page.click('span'),
         expectedRequests: [{ n: 'File Download', p: { url: pdfUrl } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -353,17 +356,13 @@ for (const mode of ['legacy', 'web']) {
         bodyContent: /* HTML */ `<a href="${pdfUrl}">Download</a>`
       })
       await page.goto(url)
-      await page.locator('a').click()
+      await page.click('a')
       const [
         [trackingRequestList, trackingResponseTime],
         [downloadMockRequestList, downloadRequestTime]
-      ] = await Promise.all([
-        eventsApiMock
-          .getRequestList()
-          .then((requestList) => [requestList, Date.now()] as const),
-        pdfMock
-          .getRequestList()
-          .then((requestList) => [requestList, Date.now()] as const)
+      ] = await resolveWithTimestamps([
+        eventsApiMock.getRequestList(),
+        pdfMock.getRequestList()
       ])
 
       expect(downloadRequestTime).toBeLessThan(trackingResponseTime)
@@ -407,7 +406,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         expectedRequests: [{ n: 'File Download', p: { url: pdfUrl } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -441,7 +440,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         refutedRequests: [{ n: 'File Download' }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -487,14 +486,14 @@ for (const mode of ['legacy', 'web']) {
       })
       await page.goto(url)
       await expectPlausibleInAction(page, {
-        action: () => page.locator(`a[href="${csvFileURL}"]`).click(),
+        action: () => page.click(`a[href="${csvFileURL}"]`),
         refutedRequests: [{ n: 'File Download' }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
       await expect(csvMock.getRequestList()).resolves.toHaveLength(1)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator(`a[href="${isoFileURL}"]`).click(),
+        action: () => page.click(`a[href="${isoFileURL}"]`),
         expectedRequests: [{ n: 'File Download', p: { url: isoFileURL } }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -537,7 +536,7 @@ for (const mode of ['legacy', 'web']) {
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         refutedRequests: [{ n: 'File Download' }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -561,7 +560,7 @@ test.describe('file downloads feature when using legacy .compat extension', () =
       linkAttributes: '',
       click: { element: 'a', modifiers: ['ControlOrMeta' as const] },
       expected: { downloadsOnSamePage: 0, downloadsOnOtherPages: 1 },
-      skip: (browserName: string) =>
+      skip: (browserName) =>
         test.skip(
           browserName === 'webkit',
           'does not open links with such clicks (works when testing manually in macOS Safari)'
@@ -617,9 +616,7 @@ test.describe('file downloads feature when using legacy .compat extension', () =
         >`
       })
       await page.goto(url)
-      await page.locator(click.element).click({
-        ...(click.modifiers && { modifiers: click.modifiers })
-      })
+      await page.click(click.element, { modifiers: click.modifiers })
       const [downloadsOnSamePage, downloadsOnOtherPages, eventsApiRequests] =
         await Promise.all([
           downloadMockForSamePage.getRequestList().then((d) => d.length),
@@ -685,13 +682,16 @@ test.describe('file downloads feature when using legacy .compat extension', () =
       })
       await page.goto(url)
 
-      const [trackingResponseTime, navigationTime] = await Promise.all([
-        page
-          .waitForResponse('**/api/event', { timeout: 2000 })
-          .then(() => Date.now()),
-        page.waitForRequest(filePath, { timeout: 2000 }).then(() => Date.now()),
-        page.locator('a').click()
-      ])
+      const navigationPromise = page.waitForRequest(filePath, {
+        timeout: 2000
+      })
+      const trackingPromise = page.waitForResponse('**/api/event', {
+        timeout: 2000
+      })
+
+      await page.click('a')
+      const [[, trackingResponseTime], [, navigationTime]] =
+        await resolveWithTimestamps([trackingPromise, navigationPromise])
       await expect(downloadableFileMock.getRequestList()).resolves.toHaveLength(
         1
       )
@@ -737,7 +737,7 @@ test.describe('file downloads feature when using legacy .compat extension', () =
     const navigationPromise = page.waitForRequest(filePath, {
       timeout: 6000
     })
-    await page.locator('a').click()
+    await page.click('a')
     await navigationPromise
     await expect(downloadableFileMock.getRequestList()).resolves.toHaveLength(1)
   })

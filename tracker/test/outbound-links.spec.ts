@@ -1,5 +1,8 @@
 import { initializePageDynamically } from './support/initialize-page-dynamically'
-import { mockManyRequests } from './support/mock-many-requests'
+import {
+  mockManyRequests,
+  resolveWithTimestamps
+} from './support/mock-many-requests'
 import {
   expectPlausibleInAction,
   isEngagementEvent,
@@ -50,7 +53,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('a').click()
+          await page.click('a')
         },
         expectedRequests: [
           {
@@ -97,7 +100,7 @@ for (const mode of ['web', 'esm']) {
       await expectPlausibleInAction(page, {
         action: async () => {
           await page.goto(url)
-          await page.locator('a').click()
+          await page.click('a')
         },
         expectedRequests: [
           {
@@ -124,7 +127,7 @@ for (const mode of ['legacy', 'web'])
       {
         clickName: 'when left clicking on link with Ctrl or Meta key',
         click: { element: 'a', modifiers: ['ControlOrMeta' as const] },
-        skip: (browserName: string) =>
+        skip: (browserName) =>
           test.skip(
             browserName === 'webkit',
             'does not open links with such clicks (works when testing manually in macOS Safari)'
@@ -172,9 +175,7 @@ for (const mode of ['legacy', 'web'])
 
         await expectPlausibleInAction(page, {
           action: () =>
-            page.locator(click.element).click({
-              ...(click.modifiers && { modifiers: click.modifiers })
-            }),
+            page.click(click.element, { modifiers: click.modifiers }),
           expectedRequests: [
             { n: 'Outbound Link: Click', p: { url: outboundUrl } }
           ]
@@ -221,17 +222,13 @@ for (const mode of ['legacy', 'web'])
         bodyContent: /* HTML */ `<a href="${outboundUrl}">>➡️</a>`
       })
       await page.goto(url)
-      await page.locator('a').click()
+      await page.click('a')
       const [
         [trackingRequestList, trackingResponseTime],
         [outboundMockRequestList, outboundRequestTime]
-      ] = await Promise.all([
-        eventsApiMock
-          .getRequestList()
-          .then((requestList) => [requestList, Date.now()] as const),
-        outboundMock
-          .getRequestList()
-          .then((requestList) => [requestList, Date.now()] as const)
+      ] = await resolveWithTimestamps([
+        eventsApiMock.getRequestList(),
+        outboundMock.getRequestList()
       ])
 
       expect(outboundRequestTime).toBeLessThan(trackingResponseTime)
@@ -286,7 +283,7 @@ for (const mode of ['legacy', 'web'])
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () => page.locator('a').click(),
+        action: () => page.click('a'),
         refutedRequests: [{ n: 'Outbound Link: Click' }],
         shouldIgnoreRequest: [isPageviewEvent, isEngagementEvent]
       })
@@ -309,7 +306,7 @@ test.describe('outbound links feature when using legacy .compat extension', () =
       linkAttributes: '',
       click: { element: 'a', modifiers: ['ControlOrMeta' as const] },
       expected: { requestsOnSamePage: 0, requestsOnOtherPages: 1 },
-      skip: (browserName: string) =>
+      skip: (browserName) =>
         test.skip(
           browserName === 'webkit',
           'does not open links with such clicks (works when testing manually in macOS Safari)'
@@ -369,10 +366,7 @@ test.describe('outbound links feature when using legacy .compat extension', () =
       await page.goto(url)
 
       await expectPlausibleInAction(page, {
-        action: () =>
-          page.locator(click.element).click({
-            ...(click.modifiers && { modifiers: click.modifiers })
-          }),
+        action: () => page.click(click.element, { modifiers: click.modifiers }),
         expectedRequests: [
           { n: 'Outbound Link: Click', p: { url: outboundUrl } }
         ]
@@ -414,15 +408,16 @@ test.describe('outbound links feature when using legacy .compat extension', () =
     })
     await page.goto(url)
 
-    const [trackingResponseTime, navigationTime] = await Promise.all([
-      page
-        .waitForResponse('**/api/event', { timeout: 2000 })
-        .then(() => Date.now()),
-      page
-        .waitForRequest(outboundUrl, { timeout: 2000 })
-        .then(() => Date.now()),
-      page.locator('a').click()
-    ])
+    const navigationPromise = page.waitForRequest(outboundUrl, {
+      timeout: 2000
+    })
+    const trackingPromise = page.waitForResponse('**/api/event', {
+      timeout: 2000
+    })
+
+    await page.click('a')
+    const [[, trackingResponseTime], [, navigationTime]] =
+      await resolveWithTimestamps([trackingPromise, navigationPromise])
     await expect(page.getByText('other page')).toBeVisible()
     await expect(outboundMock.getRequestList()).resolves.toHaveLength(1)
     expect(trackingResponseTime).toBeLessThanOrEqual(navigationTime)
@@ -467,7 +462,7 @@ test.describe('outbound links feature when using legacy .compat extension', () =
     const navigationPromise = page.waitForRequest(outboundUrl, {
       timeout: 6000
     })
-    await page.locator('a').click()
+    await page.click('a')
     await navigationPromise
     await expect(page.getByText('other page')).toBeVisible()
     await expect(outboundMock.getRequestList()).resolves.toHaveLength(1)
@@ -513,7 +508,7 @@ test.describe('outbound links feature when using legacy .compat extension', () =
     await page.goto(url)
 
     await expectPlausibleInAction(page, {
-      action: () => page.locator('a').click(),
+      action: () => page.click('a'),
       refutedRequests: [{ n: 'Outbound Link: Click' }]
     })
 

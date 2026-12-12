@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { compileAll, compileWebSnippet } from './compiler/index.js'
-import { watch } from 'node:fs'
+import chokidar from 'chokidar'
 
 const { values } = parseArgs({
   options: {
@@ -48,31 +48,19 @@ const compileOptions = {
   suffix: values.suffix
 }
 
-if (!values.watch) {
-  await compileAll(compileOptions)
-} else {
+await compileAll(compileOptions)
+
+if (values.watch) {
   console.log('Watching src/ directory for changes...')
 
-  // fs.watch can fire several events for a single save, so recompile once they settle
-  let timeout
-  watch('./src', { recursive: true }, (_eventType, filename) => {
-    if (filename) {
-      clearTimeout(timeout)
-      timeout = setTimeout(async () => {
-        console.log(`\nFile changed: ${filename}`)
-        console.log('Recompiling...')
+  chokidar.watch('./src').on('change', async (_event, path) => {
+    if (path) {
+      console.log(`\nFile changed: ${path}`)
+      console.log('Recompiling...')
 
-        try {
-          await compileAll(compileOptions)
-          console.log('Done. Watching for changes...')
-        } catch (e) {
-          console.error(
-            new Error('Failed to compile all. Watching for changes...', {
-              cause: e
-            })
-          )
-        }
-      }, 100)
+      await compileAll(compileOptions)
+
+      console.log('Done. Watching for changes...')
     }
   })
 }

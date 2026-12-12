@@ -1,5 +1,3 @@
-import type { PlausibleRequestPayload } from '../../npm_package/plausible'
-
 export type Options = {
   hashBasedRouting: boolean
   outboundLinks: boolean
@@ -8,8 +6,9 @@ export type Options = {
   captureOnLocalhost: boolean
   autoCapturePageviews: boolean
   customProperties:
-    Record<string, unknown> | ((eventName: string) => Record<string, unknown>)
-  transformRequest: (payload: PlausibleRequestPayload) => unknown
+    | Record<string, unknown>
+    | ((eventName: string) => Record<string, unknown>)
+  transformRequest: (payload: unknown) => unknown
   logging: boolean
 }
 
@@ -84,5 +83,5 @@ export type VerifierResult = {
           }
         }
       }
-    | { completed: false; attempts?: number; error: { message: string } }
+    | { completed: false; error: { message: string } }
 }
