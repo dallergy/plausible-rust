@@ -344,7 +344,9 @@ defmodule Plausible.Stats.Imported do
   # opening Plausible dashboard but not more complicated use-cases.
   defp paginate_optimization(q, query) do
     if is_map(query.pagination) and can_order_by?(query) do
-      n = (query.pagination.limit + query.pagination.offset) * 100
+      # Postgres-only fork: at least 1000 rows. Ties in the ORDER BY are resolved
+      # arbitrarily by Postgres, so a small N loses rows more often than on ClickHouse.
+      n = max((query.pagination.limit + query.pagination.offset) * 100, 1000)
 
       q
       |> QueryBuilder.build_order_by(query, tie_breakers: false)
