@@ -40,7 +40,7 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
         []
       end
 
-    Enum.reduce(order_by ++ tie_breakers, q, &build_order_by(&2, query, &1))
+    Enum.reduce(order_by ++ tie_breakers, q, &order_by_entry(&2, query, &1))
   end
 
   defp build_table_query(:events, site, events_query) do
@@ -198,7 +198,7 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
     |> group_by([], selected_as(^key))
   end
 
-  defp build_order_by(q, query, {metric_or_dimension, order_direction}) do
+  defp order_by_entry(q, query, {metric_or_dimension, order_direction}) do
     # ClickHouse sorts NULLs last in both directions; Postgres puts them first in DESC.
     order_direction = nulls_last(order_direction)
 
