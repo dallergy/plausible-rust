@@ -51,7 +51,7 @@ defmodule Plausible.Stats.SQL.WhereBuilder do
         dynamic([x], x.site_id == ^query.site_id)
 
       [_ | _] = ids ->
-        dynamic([x], fragment("? in ?", x.site_id, ^ids))
+        dynamic([x], fragment("? = ANY(?)", x.site_id, ^ids))
     end
   end
 
@@ -224,7 +224,7 @@ defmodule Plausible.Stats.SQL.WhereBuilder do
       [t],
       has_key(t, column_name, ^prop_name) and
         fragment(
-          "arrayExists(k -> match(?, k), ?)",
+          "? ~ ANY(?)",
           get_by_key(t, column_name, ^prop_name),
           ^clauses
         )
@@ -236,7 +236,7 @@ defmodule Plausible.Stats.SQL.WhereBuilder do
       [t],
       has_key(t, column_name, ^prop_name) and
         fragment(
-          "not(arrayExists(k -> match(?, k), ?))",
+          "NOT (? ~ ANY(?))",
           get_by_key(t, column_name, ^prop_name),
           ^clauses
         )

@@ -172,8 +172,8 @@ defmodule Plausible.Props do
     unnested_keys =
       from e in Plausible.ClickhouseEventV2,
         where: ^Plausible.Sites.site_id_query_filter(site),
-        where: fragment("? > (NOW() - INTERVAL 6 MONTH)", e.timestamp),
-        select: %{key: fragment("arrayJoin(?)", field(e, :"meta.key"))}
+        where: fragment("? > (now() AT TIME ZONE 'UTC') - interval '6 months'", e.timestamp),
+        select: %{key: fragment("unnest(?)", field(e, :"meta.key"))}
 
     Plausible.ClickhouseRepo.all(
       from uk in subquery(unnested_keys),

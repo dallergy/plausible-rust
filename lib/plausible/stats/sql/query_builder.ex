@@ -111,8 +111,7 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
         from(e in "events_v2",
           where: ^SQL.WhereBuilder.build(:events, query),
           select: %{
-            session_id: fragment("DISTINCT ?", e.session_id),
-            _sample_factor: fragment("_sample_factor")
+            session_id: fragment("DISTINCT ?", e.session_id)
           }
         )
 
@@ -171,15 +170,12 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
   defp dimension_group_by(q, :events, query, "event:goal" = dimension) do
     goal_join_data = Plausible.Stats.Goals.goal_join_data(query)
 
-    from(e in q,
-      join: goal in Expression.event_goal_join(goal_join_data),
-      hints: "ARRAY",
-      on: true,
-      select_merge: %{
-        ^shortname(query, dimension) => fragment("?", goal)
-      },
-      group_by: goal
-    )
+    key = shortname(query, dimension)
+
+    q
+    |> join(:inner_lateral, [e], goal in Expression.event_goal_join(goal_join_data), on: true)
+    |> select_merge_as([..., goal], %{key => goal.goal})
+    |> group_by([..., goal], goal.goal)
   end
 
   defp dimension_group_by(q, table, query, dimension) do
@@ -234,7 +230,7 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
 
   defp select_total_rows(q, true = _include_total_rows) do
     q
-    |> select_merge([], %{total_rows: fragment("count() over ()")})
+    |> select_merge([], %{total_rows: fragment("count(*) over ()")})
   end
 
   def build_group_by_join(%Query{dimensions: []}), do: true
