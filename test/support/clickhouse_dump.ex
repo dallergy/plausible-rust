@@ -45,7 +45,7 @@ defmodule Plausible.TestUtils.ClickhouseDump do
   defp acquisition_channel(row) do
     row = Map.new(row)
 
-    Plausible.Ingestion.Acquisition.get_channel(
+    Plausible.Ingestion.AcquisitionChannel.get(
       row["referrer_source"],
       row["utm_medium"],
       row["utm_campaign"],

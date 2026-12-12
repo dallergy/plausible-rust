@@ -286,10 +286,22 @@ defmodule Plausible.Stats.SQL.SpecialMetrics do
   keeping their aliases, so further columns can be computed from them.
   """
   def wrap_in_subquery(q) do
+    q = ensure_aggregated(q)
+
     Enum.reduce(select_keys(q), from(e in subquery(q), select: %{}), fn key, acc ->
       select_merge_as(acc, [e], %{key => field(e, ^key)})
     end)
   end
+
+  # A query on a table without dimensions or aggregated metrics (e.g. only
+  # scroll_depth requested) must still return exactly one row, like the
+  # `any(...)` aggregates upstream uses on ClickHouse.
+  defp ensure_aggregated(%Ecto.Query{group_bys: [], from: %{source: {table, _}}} = q)
+       when is_binary(table) do
+    select_merge(q, [], %{__internal_rows: fragment("count(*)")})
+  end
+
+  defp ensure_aggregated(q), do: q
 
   defp select_keys(%Ecto.Query{select: %Ecto.Query.SelectExpr{expr: expr}}),
     do: expr_keys(expr)

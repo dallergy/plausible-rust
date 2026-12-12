@@ -70,7 +70,7 @@ defmodule Plausible.Event.WriteBuffer do
 
   @doc false
   def acquisition_channel(row) do
-    Plausible.Ingestion.Acquisition.get_channel(
+    Plausible.Ingestion.AcquisitionChannel.get(
       Map.get(row, :referrer_source),
       Map.get(row, :utm_medium),
       Map.get(row, :utm_campaign),

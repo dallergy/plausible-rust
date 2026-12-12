@@ -28,7 +28,15 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
   end
 
   def build_order_by(q, query) do
-    Enum.reduce(query.order_by || [], q, &build_order_by(&2, query, &1))
+    order_by = query.order_by || []
+    ordered = Enum.map(order_by, fn {metric_or_dimension, _} -> metric_or_dimension end)
+
+    # Postgres returns rows with equal sort keys in no particular order (ClickHouse
+    # happens to be stable here), so break ties by the dimensions, ascending.
+    tie_breakers =
+      for dimension <- query.dimensions, dimension not in ordered, do: {dimension, :asc}
+
+    Enum.reduce(order_by ++ tie_breakers, q, &build_order_by(&2, query, &1))
   end
 
   defp build_table_query(:events, site, events_query) do
@@ -187,6 +195,9 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
   end
 
   defp build_order_by(q, query, {metric_or_dimension, order_direction}) do
+    # ClickHouse sorts NULLs last in both directions; Postgres puts them first in DESC.
+    order_direction = nulls_last(order_direction)
+
     order_by(
       q,
       [t],
@@ -197,6 +208,10 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
     )
   end
 
+  defp nulls_last(:asc), do: :asc_nulls_last
+  defp nulls_last(:desc), do: :desc_nulls_last
+  defp nulls_last(direction), do: direction
+
   # Only one table is being queried - skip joining!
   defp join_query_results([{_table_type, _query, q}], _main_query), do: q
 
@@ -205,7 +220,9 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
     queries
     |> Enum.reduce(nil, fn
       {_table_type, query, q}, nil ->
-        from(e in subquery(q))
+        # Postgres: start from an empty select, otherwise every column of the
+        # subquery is selected too and duplicate names make ORDER BY ambiguous.
+        from(e in subquery(q), select: %{})
         |> select_join_metrics(query, query.metrics)
 
       {_table_type, query, q}, acc ->
@@ -243,11 +260,21 @@ defmodule Plausible.Stats.SQL.QueryBuilder do
     |> Enum.reduce(fn condition, acc -> dynamic([], ^acc and ^condition) end)
   end
 
+  # Metrics that ClickHouse returns as NULL when there is no data. A row
+  # missing from one side of a join gives NULL in Postgres but the column
+  # default (0) in ClickHouse, so every other metric falls back to 0.
+  @nullable_metrics [:time_on_page, :scroll_depth, :exit_rate, :total_revenue, :average_revenue]
+
   defp select_join_metrics(q, query, metrics) do
     Enum.reduce(metrics, q, fn
-      metric, q ->
+      metric, q when metric in @nullable_metrics ->
         select_merge_as(q, [..., x], %{
           shortname(query, metric) => field(x, ^shortname(query, metric))
+        })
+
+      metric, q ->
+        select_merge_as(q, [..., x], %{
+          shortname(query, metric) => fragment("COALESCE(?, 0)", field(x, ^shortname(query, metric)))
         })
     end)
   end

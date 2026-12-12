@@ -170,7 +170,7 @@ defmodule Plausible.Stats.FilterSuggestions do
       select: meta.key,
       where: fragment("? ilike ?", meta.key, ^filter_query),
       group_by: meta.key,
-      order_by: [desc: fragment("count(*)")],
+      order_by: [desc: fragment("count(*)"), asc: meta.key],
       limit: 25
     )
     |> Plausible.Stats.CustomProps.maybe_allowed_props_only(site)

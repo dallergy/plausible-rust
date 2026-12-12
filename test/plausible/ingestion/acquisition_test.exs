@@ -112,11 +112,23 @@ defmodule Plausible.Ingestion.AcquisitionTest do
     @tag test_data: test_data
     test "static test #{index} - #{Jason.encode!(test_data)}", %{test_data: test_data} do
       assert reference_channel(test_data) == test_data.expected
+      assert stored_channel(test_data) == test_data.expected
     end
   end
 
   def reference_channel(test_data) do
     Plausible.Ingestion.Acquisition.get_channel(
+      test_data[:referrer_source],
+      test_data[:utm_medium],
+      test_data[:utm_campaign],
+      test_data[:utm_source],
+      test_data[:click_id_param]
+    )
+  end
+
+  # upstream checks the ClickHouse acquisition_channel function here
+  def stored_channel(test_data) do
+    Plausible.Ingestion.AcquisitionChannel.get(
       test_data[:referrer_source],
       test_data[:utm_medium],
       test_data[:utm_campaign],

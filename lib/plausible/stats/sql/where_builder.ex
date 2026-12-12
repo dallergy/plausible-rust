@@ -326,6 +326,16 @@ defmodule Plausible.Stats.SQL.WhereBuilder do
   defp db_field_val(:utm_campaign, @no_ref), do: ""
   defp db_field_val(:utm_content, @no_ref), do: ""
   defp db_field_val(:utm_term, @no_ref), do: ""
+  # ClickHouse casts string values to the column's integer type; Postgres needs integers.
+  defp db_field_val(:city, @not_set), do: 0
+
+  defp db_field_val(:city, val) when is_binary(val) do
+    case Integer.parse(val) do
+      {city_id, ""} -> city_id
+      _ -> -1
+    end
+  end
+
   defp db_field_val(_, @not_set), do: ""
   defp db_field_val(_, val), do: val
 

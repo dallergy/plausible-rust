@@ -33,7 +33,8 @@ defmodule Plausible.Stats.Legacy.TimeOnPage do
     from(
       e in subquery(q),
       inner_join: t in subquery(aggregate_time_on_page_q(query)),
-      on: true
+      on: true,
+      select: %{}
     )
     |> select_metrics_and_dimensions(query)
   end
@@ -42,7 +43,8 @@ defmodule Plausible.Stats.Legacy.TimeOnPage do
     from(
       e in subquery(q),
       left_join: t in subquery(breakdown_q(query)),
-      on: e.dim0 == t.pathname
+      on: e.dim0 == t.pathname,
+      select: %{}
     )
     |> select_metrics_and_dimensions(query)
   end

@@ -165,6 +165,8 @@ defmodule Plausible.Stats.Clickhouse do
     result =
       current_q
       |> ClickhouseRepo.all()
+      # Postgrex returns microsecond precision; the placeholders have none
+      |> Enum.map(&%{&1 | interval: NaiveDateTime.truncate(&1.interval, :second)})
       |> Enum.group_by(& &1.site_id)
       |> Enum.map(fn {site_id, entries} ->
         %{total: visitors} = List.first(entries)
