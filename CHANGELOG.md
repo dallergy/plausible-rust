@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## v3.2.2-pg.2 - Unreleased
+
+### Fixed
+
+- The image creates and migrates the database before starting, whatever runs it. Before, only
+  `docker-compose.yml` did, so a container started with its default command on a new database
+  crashed with `relation "salts" does not exist`. `SKIP_MIGRATIONS=true` turns this off.
+- Postgres 15 works: an `any_value` aggregate is added where the server lacks it (it is built in
+  from 16), e.g. on managed hosts such as Supabase. 17 remains the tested version.
+- `DATABASE_POOL_SIZE` sets the main repo's connections, so the app fits poolers with a small client
+  limit (e.g. 15 on Supabase); SELF_HOSTING.md has settings for that.
+
 ## v3.2.2-pg.1 - 2026-12-15
 
 The first release of the Postgres-only fork, based on Plausible CE v3.2.2. See

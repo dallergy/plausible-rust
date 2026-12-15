@@ -4,7 +4,7 @@
 #   .github/compose-test.sh fresh   <image>
 #     a new install: empty database, migrations, ingest, dashboard API
 #
-#   .github/compose-test.sh upgrade <old-image> <new-image>
+#   .github/compose-test.sh upgrade <old-image> <new-image> [legacy]
 #     stats recorded by <old-image> are still there after switching the same
 #     database to <new-image>, and ingestion keeps working
 #
@@ -25,8 +25,14 @@ PG_SHARED_BUFFERS=256MB
 ENV
 fi
 
+# images before v3.2.2-pg.1 do not migrate on their own: pass "legacy" to
+# run the migrations in front of them, like the old docker-compose.yml did
 use_image() {
-  sed "s#image: ghcr.io/.*#image: $1#" docker-compose.yml > compose.test.yml
+  local command=''
+  if [ "${2:-}" = legacy ]; then
+    command='\n    command: sh -c "/entrypoint.sh db createdb \&\& /entrypoint.sh db migrate \&\& /entrypoint.sh run"'
+  fi
+  sed "s#image: ghcr.io/.*#image: $1$command#" docker-compose.yml > compose.test.yml
   echo "--- using $1"
 }
 dc() { docker compose -f compose.test.yml "$@"; }
@@ -123,7 +129,7 @@ case ${1:-} in
     expect_visitors 1
     ;;
   upgrade)
-    use_image "$2"
+    use_image "$2" "${4:-}"
     dc down -v --remove-orphans 2> /dev/null || true
     up
     create_site
