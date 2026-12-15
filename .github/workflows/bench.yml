@@ -58,8 +58,10 @@ jobs:
           SECRET_KEY_BASE=$(openssl rand -base64 48 | tr -d '\n')
           POSTGRES_PASSWORD=$(openssl rand -hex 16)
           ENV
+          # the baseline may predate migrating on start, so migrate explicitly
           git show origin/master:docker-compose.yml \
-            | sed "s#image: ghcr.io/.*#image: ghcr.io/${GITHUB_REPOSITORY,,}:latest#" > compose.baseline.yml
+            | sed "s#image: ghcr.io/.*#image: ghcr.io/${GITHUB_REPOSITORY,,}:latest\n    command: sh -c \"/entrypoint.sh db createdb \&\& /entrypoint.sh db migrate \&\& /entrypoint.sh run\"#" \
+            | awk '!(/^    command: sh -c/ && seen++)' > compose.baseline.yml
           sed "s#image: ghcr.io/.*#image: plausible:candidate#" docker-compose.yml > compose.candidate.yml
           diff compose.baseline.yml compose.candidate.yml || true
 

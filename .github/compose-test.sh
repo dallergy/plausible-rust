@@ -120,9 +120,9 @@ case ${1:-} in
     expect_visitors 1
     ;;
   upgrade)
-    # Run the old image with its own master docker-compose command (db createdb && db migrate && run)
-    git show origin/master:docker-compose.yml \
-      | sed "s#image: ghcr.io/.*#image: $2#" > compose.test.yml
+    # The published :latest Elixir image may predate migrate-on-start, so pass explicit migrate command.
+    sed "s#image: ghcr.io/.*#image: $2\n    command: sh -c \"/entrypoint.sh db createdb \&\& /entrypoint.sh db migrate \&\& /entrypoint.sh run\"#" docker-compose.yml > compose.test.yml
+    echo "--- using $2 (Elixir baseline)"
     dc down -v --remove-orphans 2> /dev/null || true
     up
     create_site
