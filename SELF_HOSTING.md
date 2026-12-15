@@ -75,6 +75,26 @@ CSV-imported stats behave like any import in Plausible: they are kept per day an
 and are combined with native stats on the dashboard. Set `SECRET_KEY_BASE` to the value CE used,
 or existing sessions, 2FA secrets and integrations stop working.
 
+## Managed Postgres (Supabase, Neon, ...) and container platforms
+
+The app opens about 26 connections with the defaults (10 main, 10 stats, 3 ingest, 3 for jobs
+and imports). Poolers on small plans allow fewer, e.g. 15 on Supabase, and refuse the rest with
+errors like `EMAXCONNSESSION`. For a limit of 15:
+
+```
+DATABASE_POOL_SIZE=4
+STATS_POOL_SIZE=4
+INGEST_POOL_SIZE=2
+```
+
+On Supabase, use the *session pooler* (port 5432 on `*.pooler.supabase.com`, user
+`postgres.<project-ref>`) with `?sslmode=require`; the transaction pooler (port 6543) breaks
+migrations. During a redeploy the old and the new container may both be connected for a moment;
+if that hits the limit, lower the sizes further or raise the pool size in the provider's settings.
+
+Set `BASE_URL` to the exact address people open (e.g. `https://<app>.bunny.run` or your own
+domain): the dashboard's live connection is refused from any other origin.
+
 ## Backups
 
 All data is in one Postgres database:
@@ -102,6 +122,7 @@ The app has a few settings of its own (upstream's apply too):
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `DATABASE_POOL_SIZE` | `10` | database connections for accounts, sites and background jobs |
 | `STATS_POOL_SIZE` | `10` | database connections for dashboard queries |
 | `INGEST_POOL_SIZE` | `3` | database connections for writing events |
 | `INGEST_FLUSH_INTERVAL_MS` | `5000` | how often buffered events are written |

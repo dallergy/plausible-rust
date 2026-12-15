@@ -598,6 +598,13 @@ case get_var_from_path_or_env(config_dir, "DATABASE_PREPARE") do
     raise ArgumentError, "DATABASE_PREPARE=#{other} is not supported, use `named` or `unnamed`"
 end
 
+# Connections of the main repo (accounts, sites, background jobs). Ecto's
+# default is 10; lower it for poolers with a small client limit (the stats and
+# ingest repos have STATS_POOL_SIZE and INGEST_POOL_SIZE).
+if database_pool_size = get_var_from_path_or_env(config_dir, "DATABASE_POOL_SIZE") do
+  config :plausible, Plausible.Repo, pool_size: String.to_integer(database_pool_size)
+end
+
 sentry_app_version = runtime_metadata[:version] || app_version
 
 config :sentry,
