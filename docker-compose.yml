@@ -12,7 +12,7 @@ services:
   plausible:
     image: ghcr.io/dallergy/plausible-rust:latest
     restart: unless-stopped
-    command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+    # creates and migrates the database, then starts (rel/docker-entrypoint.sh)
     env_file: .env
     environment:
       DATABASE_URL: postgres://plausible:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/plausible

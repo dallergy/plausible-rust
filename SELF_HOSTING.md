@@ -26,6 +26,10 @@ proxy with TLS in front of it (Caddy, nginx, Traefik) for a public `BASE_URL`, o
 [reverse proxy guide](https://github.com/plausible/community-edition/wiki/reverse-proxy).
 
 The app creates and migrates its database on every start, so there is no separate setup step.
+This also holds outside docker compose (e.g. a container platform that only takes an image and
+environment variables): the image's default command migrates before starting. Set
+`SKIP_MIGRATIONS=true` if you run `db migrate` yourself. If the database user may not create
+databases, create the database first; the app then only migrates it.
 
 ## Images and versions
 
@@ -106,6 +110,7 @@ The app has a few settings of its own (upstream's apply too):
 | `STATS_CACHE_LIVE_TTL_MS` | `10000` | how long a result for a range that includes today is reused |
 | `STATS_CACHE_PAST_TTL_MS` | `600000` | the same, for ranges entirely in the past |
 | `STATS_CACHE_STALE_TTL_MS` | `900000` | after that, how long a result over more than a day is still shown while it is recomputed in the background; `0` turns this off |
+| `SKIP_MIGRATIONS` | `false` | `true` to not migrate on start |
 | `DATABASE_PREPARE` | `named` | `unnamed` when connecting through PgBouncer in transaction mode |
 
 ## What to expect

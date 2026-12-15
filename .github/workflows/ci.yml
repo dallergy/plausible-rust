@@ -100,7 +100,7 @@ jobs:
         run: .github/compose-test.sh fresh plausible:candidate
 
       - name: Upgrade from the latest published image
-        run: .github/compose-test.sh upgrade ghcr.io/${GITHUB_REPOSITORY,,}:latest plausible:candidate
+        run: .github/compose-test.sh upgrade ghcr.io/${GITHUB_REPOSITORY,,}:latest plausible:candidate legacy
 
   image:
     name: "Image (${{ matrix.platform }})"

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## v3.2.2-pg.2 - Unreleased
+
+### Fixed
+
+- The image creates and migrates the database before starting, whatever runs it. Before, only
+  `docker-compose.yml` did, so a container started with its default command on a new database
+  crashed with `relation "salts" does not exist`. `SKIP_MIGRATIONS=true` turns this off.
+
 ## v3.2.2-pg.1 - 2026-12-15
 
 The first release of the Postgres-only fork, based on Plausible CE v3.2.2. See
