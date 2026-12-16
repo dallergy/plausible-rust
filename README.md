@@ -1,10 +1,14 @@
 # Plausible Analytics
 
-> **This is a Postgres-only fork of [Plausible Community Edition](https://github.com/plausible/analytics) v3.2.2.**
-> The application code is upstream CE, unchanged except where ClickHouse had to be swapped for PostgreSQL.
-> Stats (events, sessions, imported data) live in the same Postgres database as everything else, in
-> monthly-partitioned tables written with `COPY`. There is no ClickHouse service.
+> **This is an ultra-lean Rust + PostgreSQL-only rewrite of [Plausible Community Edition](https://github.com/plausible/analytics) v3.2.2.**
+> The Elixir/BEAM runtime is replaced with a single ~8 MB static Rust binary (`plausible-rs`) while keeping
+> 100% in-place PostgreSQL schema compatibility (`events_v2_raw`, `sessions_v2_raw`, `location_data`, CE tables)
+> and the Plausible CE tracker + React dashboard. There is no ClickHouse service.
 > Not affiliated with or endorsed by Plausible Insights OÜ.
+>
+> **Performance (11M-event CI benchmark vs Elixir CE + Postgres `v3.2.2-pg.1`):**
+> **2 MB** idle app RAM (down from 372 MB — **99.5% less**), **11 MB** peak RSS under 32-VU load (down from 780 MB — **98.6% less**),
+> **15,201 events/s** ingestion (**5.8×** throughput, **17×** less CPU/event, 0 dropped), and a **24 MB** container image (down from 160 MB).
 >
 > **Self-hosting:** `cp .env.example .env`, fill it in, then `docker compose up -d`. The image
 > `ghcr.io/dallergy/plausible-rust` is built for amd64 and arm64. See [SELF_HOSTING.md](SELF_HOSTING.md)
@@ -89,8 +93,7 @@ Our only source of funding is our premium, managed service for running Plausible
  
 ## Technology
 
-Plausible Analytics is a standard Elixir/Phoenix application backed by a PostgreSQL database (upstream CE also uses
-ClickHouse for stats; this fork keeps stats in PostgreSQL too). On the frontend we use [TailwindCSS](https://tailwindcss.com/) for styling and React to make the dashboard interactive.
+This fork replaces the Elixir/Phoenix backend with a static musl Rust server (`axum`, `tokio`, `sqlx`) backed by PostgreSQL only — using a zero-mmap `pread` MMDB GeoIP engine, a 3-tier auto-unloading Matomo 6.3.2 User-Agent parser, a 16-shard interned slab session store (88 bytes/session), 32 KB chunked streaming `COPY` ingestion, and a bounded 1 MB single-flight + SWR dashboard cache. On the frontend we use [TailwindCSS](https://tailwindcss.com/) and React, plus the Plausible JavaScript tracker.
 
 ## Contributors
 

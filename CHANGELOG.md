@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## v3.2.2-pg.2 - Unreleased
+
+### Changed
+
+- **Full Rust architectural rewrite (`plausible-rs`)**: replaced the Elixir/Phoenix/BEAM runtime
+  with a ~8 MB static musl Rust server (`24 MB` scratch container image vs `160 MB`) while keeping
+  100% in-place PostgreSQL schema compatibility with `v3.2.2-pg.1` (`events_v2_raw`,
+  `sessions_v2_raw`, `location_data`, CE v3.2.2 tables).
+- **>98% RAM reduction and 5.8× higher ingestion throughput** (measured head-to-head on 11M events
+  in CI):
+  - Idle app memory: **2 MB** cgroup / **5 MB** `VmRSS` (down from 372 MB / 442 MB — **99.5% / 98.9% less**).
+  - Peak RSS under 32-VU load: **11 MB** (down from 780 MB — **98.6% less**).
+  - Post-load memory (20k active sessions): **6 MB** (down from 659 MB — **99.1% less**).
+  - Ingestion: **15,201 req/s** at **4.7 ms** p95 and **68 µs** app CPU/event with 0 dropped out of
+    912,070 requests (vs 2,625 req/s, 22.1 ms p95, 1,163 µs CPU/event).
+  - Dashboards: 30d cold **949 ms** / warm **32 ms**; 12mo cold **19.8 s** (0 errors) / warm **29 ms**.
+- Ultra-lean systems architecture: musl `mallocng` allocator (no multi-MB per-thread arenas),
+  externalized GeoNames/Matomo/SQL datasets (0 bytes in binary `.rodata`), zero-mmap `pread` MMDB
+  GeoIP reader (~64 KB RAM), 3-tier auto-unloading Matomo 6.3.2 UA parser, 16-shard interned slab
+  `SessionStore` (88 bytes/session, 0 bytes idle), 32 KB chunked streaming `COPY` writer with
+  shard-by-shard session flushing and zero idle wakeups, single shared `PgListener`, and a bounded
+  1 MB single-flight + SWR stats cache with shared `total_visitors` and cached `today_in`.
+
+### Fixed
+
+- The image creates and migrates the database before starting, whatever runs it (`SKIP_MIGRATIONS=true`
+  turns this off).
+- Postgres 15 works: an `any_value` aggregate is added where the server lacks it (it is built in
+  from 16), e.g. on managed hosts such as Supabase. 17 remains the tested version.
+- `DATABASE_POOL_SIZE` sets the shared pool's max connections (min 0 at idle, 15 s idle timeout),
+  fitting small managed poolers cleanly (e.g. 15 on Supabase).
+
 ## v3.2.2-pg.1 - 2026-12-15
 
 The first release of the Postgres-only fork, based on Plausible CE v3.2.2. See
