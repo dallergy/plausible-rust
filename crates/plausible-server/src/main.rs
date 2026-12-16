@@ -96,10 +96,18 @@ async fn run(cfg: config::Config, args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
-    let _ = pl_db::ensure_database(&cfg.database_url).await;
+    let skip_migrations = matches!(
+        std::env::var("SKIP_MIGRATIONS").as_deref(),
+        Ok("true" | "1")
+    );
+    if !skip_migrations {
+        let _ = pl_db::ensure_database(&cfg.database_url).await;
+    }
     let pool = pl_db::connect(&cfg.database_url, cfg.db_pool_size).await?;
-    pl_db::migrate(&pool).await?;
-    pl_db::ensure_partitions(&pool, 3).await?;
+    if !skip_migrations {
+        pl_db::migrate(&pool).await?;
+        pl_db::ensure_partitions(&pool, 3).await?;
+    }
 
     match args.first().map(String::as_str) {
         Some("create-site") => {
@@ -208,12 +216,7 @@ async fn run(cfg: config::Config, args: Vec<String>) -> anyhow::Result<()> {
 
     let sessions = Arc::new(SessionStore::new(cfg.session_cache_size));
     let (writer, writer_join) = pl_db::writer::spawn(pool.clone(), Default::default());
-    {
-        let sessions_for_drain = sessions.clone();
-        writer.set_session_drain(Arc::new(move |buf: &mut Vec<u8>| {
-            sessions_for_drain.drain_dirty_into(buf)
-        }));
-    }
+    writer.set_session_drainer(sessions.clone());
 
     let ingestor = Arc::new(Ingestor {
         sites: sites.clone(),
@@ -262,7 +265,8 @@ async fn run(cfg: config::Config, args: Vec<String>) -> anyhow::Result<()> {
         statics: Arc::new(static_files::StaticConfig::from_env()),
     };
 
-    let mut runner = pl_db::jobs::Runner::new(pool.clone());
+    let jobs_notify = Arc::new(tokio::sync::Notify::new());
+    let mut runner = pl_db::jobs::Runner::new(pool.clone()).with_notify(jobs_notify.clone());
     pl_mail::register_worker(&mut runner, mailer);
     sites::register_workers(&mut runner, pool.clone());
     pl_io::register_workers(
@@ -283,7 +287,13 @@ async fn run(cfg: config::Config, args: Vec<String>) -> anyhow::Result<()> {
         })
     };
 
-    let bg = spawn_background(pool.clone(), sites, ingestor.clone(), stats_cache);
+    let bg = spawn_background(
+        pool.clone(),
+        sites,
+        ingestor.clone(),
+        stats_cache,
+        jobs_notify,
+    );
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!(addr = %cfg.listen, "listening");
@@ -394,21 +404,29 @@ fn spawn_background(
     sites: pl_ingest::SiteMap,
     ingestor: Arc<Ingestor>,
     stats_cache: Arc<stats_cache::StatsCache>,
+    jobs_notify: Arc<tokio::sync::Notify>,
 ) -> tokio::task::JoinHandle<()> {
+    // Single shared PgListener for BOTH site cache invalidation and Oban job wakeups
+    // (cuts idle persistent Postgres connections in half!).
     let (lpool, lsites) = (pool.clone(), sites.clone());
     tokio::spawn(async move {
         loop {
             let res: anyhow::Result<()> = async {
                 let mut l = pl_db::sqlx::postgres::PgListener::connect_with(&lpool).await?;
-                l.listen(pl_db::SITES_CHANNEL).await?;
+                l.listen_all([pl_db::SITES_CHANNEL, pl_db::jobs::JOBS_CHANNEL])
+                    .await?;
                 loop {
-                    l.recv().await?;
-                    refresh_sites(&lpool, &lsites).await?;
+                    let n = l.recv().await?;
+                    if n.channel() == pl_db::jobs::JOBS_CHANNEL {
+                        jobs_notify.notify_one();
+                    } else {
+                        refresh_sites(&lpool, &lsites).await?;
+                    }
                 }
             }
             .await;
             if let Err(e) = res {
-                tracing::debug!(error = %e, "site listener reconnecting");
+                tracing::debug!(error = %e, "pg listener reconnecting");
             }
             tokio::time::sleep(Duration::from_secs(10)).await;
         }
@@ -430,8 +448,11 @@ fn spawn_background(
                 .evict_idle(now_unix, Some(&ingestor.writer));
             stats_cache.evict_expired();
 
-            if let Err(e) = refresh_sites(&pool, &sites).await {
-                tracing::warn!(error = %e, "site cache refresh failed");
+            // Fallback site refresh every 5 min (LISTEN plausible_sites handles immediate updates).
+            if ticks % 5 == 0 {
+                if let Err(e) = refresh_sites(&pool, &sites).await {
+                    tracing::warn!(error = %e, "site cache refresh failed");
+                }
             }
             // Rotate salts & ensure partitions once per hour (every 60 ticks).
             if ticks % 60 == 0 {

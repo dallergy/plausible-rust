@@ -38,10 +38,13 @@ impl Default for CacheConfig {
                     .unwrap_or(d),
             )
         };
+        let default_conc = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(4);
         let conc = std::env::var("STATS_POOL_SIZE")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(6)
+            .unwrap_or(default_conc)
             .clamp(2, 16);
         Self {
             live_ttl: ms("STATS_CACHE_LIVE_TTL_MS", 10_000),
@@ -67,6 +70,8 @@ struct Store {
     entries: HashMap<String, Entry>,
     total_bytes: usize,
     inflight: HashMap<String, Arc<Inflight>>,
+    /// Tiny 15s cache for `today_in(tz)` so warm dashboard reloads avoid 14 DB round-trips.
+    today_cache: HashMap<String, (time::Date, Instant)>,
 }
 
 struct Inflight {
@@ -148,12 +153,43 @@ impl StatsCache {
         let mut st = self.store.lock().unwrap();
         st.entries.clear();
         st.entries.shrink_to(0);
+        st.today_cache.clear();
+        st.today_cache.shrink_to(0);
         st.total_bytes = 0;
+    }
+
+    /// Cached 15-second lookup of Postgres `today_in(timezone)` to avoid 14 redundant DB trips
+    /// per dashboard reload.
+    pub async fn cached_today_in(
+        &self,
+        pool: &pl_db::sqlx::PgPool,
+        timezone: &str,
+    ) -> Result<time::Date, pl_db::sqlx::Error> {
+        {
+            let st = self.store.lock().unwrap();
+            if let Some(&(d, ts)) = st.today_cache.get(timezone) {
+                if ts.elapsed() < Duration::from_secs(15) {
+                    return Ok(d);
+                }
+            }
+        }
+        let d = pl_stats::sql::today_in(pool, timezone).await?;
+        let mut st = self.store.lock().unwrap();
+        if st.today_cache.len() >= 64 {
+            st.today_cache.clear();
+        }
+        st.today_cache.insert(timezone.to_string(), (d, Instant::now()));
+        Ok(d)
     }
 
     /// Evicts expired entries and shrinks when empty (called on background tick).
     pub fn evict_expired(&self) {
         let mut st = self.store.lock().unwrap();
+        st.today_cache
+            .retain(|_, (_, ts)| ts.elapsed() < Duration::from_secs(15));
+        if st.today_cache.is_empty() && st.today_cache.capacity() > 0 {
+            st.today_cache.shrink_to(0);
+        }
         if st.entries.is_empty() {
             return;
         }
@@ -182,6 +218,22 @@ impl StatsCache {
         key: String,
         includes_today: bool,
         allow_stale: bool,
+        compute: F,
+    ) -> Result<Bytes, String>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Bytes, String>> + Send + 'static,
+    {
+        self.get_or_compute_inner(key, includes_today, allow_stale, true, compute)
+            .await
+    }
+
+    async fn get_or_compute_inner<F, Fut>(
+        self: &Arc<Self>,
+        key: String,
+        includes_today: bool,
+        allow_stale: bool,
+        use_semaphore: bool,
         compute: F,
     ) -> Result<Bytes, String>
     where
@@ -267,12 +319,19 @@ impl StatsCache {
         }
 
         // We are the single-flight runner for `key`.
-        let permit = self
-            .sem
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| "stats queue closed".to_string())?;
+        // Sub-queries invoked from inside another cached computation (`use_semaphore = false`,
+        // e.g. shared `total_visitors`) bypass `self.sem` to avoid nested-semaphore stalls.
+        let permit = if use_semaphore {
+            Some(
+                self.sem
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| "stats queue closed".to_string())?,
+            )
+        } else {
+            None
+        };
         let res = match tokio::time::timeout(self.cfg.query_timeout, compute()).await {
             Ok(r) => r,
             Err(_) => Err("Stats query timed out".to_string()),
@@ -294,6 +353,8 @@ impl StatsCache {
     }
 
     /// Cached single-flight helper for shared `total_visitors` across all panels of a dashboard load!
+    /// Runs outside the panel concurrency semaphore (at most 1 in-flight per filter set via single-flight)
+    /// so panels holding permits never stall waiting for `total_visitors`.
     pub async fn shared_total_visitors<F, Fut>(
         self: &Arc<Self>,
         key: String,
@@ -306,7 +367,7 @@ impl StatsCache {
         Fut: Future<Output = Result<i64, String>> + Send + 'static,
     {
         let bytes = self
-            .get_or_compute(key, includes_today, allow_stale, move || async move {
+            .get_or_compute_inner(key, includes_today, allow_stale, false, move || async move {
                 let n = compute().await?;
                 Ok(Bytes::from(n.to_string()))
             })

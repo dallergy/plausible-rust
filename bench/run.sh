@@ -249,6 +249,16 @@ put load_app_beam_rss_peak_mb "$(cat /tmp/bench-peak 2>/dev/null || echo 0)"
 put after_load_app_mem_mb "$(mem_mb plausible)"
 put after_load_pg_mem_mb "$(mem_mb postgres)"
 
+if is_rust_app; then
+  echo "--- Native process memory breakdown (after load)"
+  docker exec "$(cid plausible)" sh -c '
+    pid=$(pidof plausible-rs || echo 1)
+    grep -E "^(VmPeak|VmSize|VmHWM|VmRSS|RssAnon|RssFile|RssShmem|Threads):" /proc/$pid/status || true
+    echo "--- cgroup memory.stat (after load) ---"
+    grep -E "^(anon|file|inactive_file|active_file|slab|kernel) " /sys/fs/cgroup/memory.stat || true
+  ' || true
+fi
+
 # ---------------------------------------------------------------- disk
 echo "=== [$LABEL] disk"
 psqlc -qc "CHECKPOINT" >/dev/null

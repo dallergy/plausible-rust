@@ -38,7 +38,7 @@ pub async fn connect(url: &str, max_connections: u32) -> anyhow::Result<PgPool> 
         let res = PgPoolOptions::new()
             .max_connections(max_connections)
             .min_connections(0)
-            .idle_timeout(Duration::from_secs(30))
+            .idle_timeout(Duration::from_secs(15))
             .connect_with(opts.clone())
             .await;
         match res {

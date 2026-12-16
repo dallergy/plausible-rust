@@ -115,7 +115,9 @@ async fn build_dashboard_query(
 ) -> Result<(pl_core::Site, Query, time::Date, bool, bool, String), Response> {
     p.insert("site_id".into(), domain.to_string());
     let site = authorize(st, headers, &p).await?;
-    let today = sql::today_in(&st.pool, &site.timezone)
+    let today = st
+        .stats_cache
+        .cached_today_in(&st.pool, &site.timezone)
         .await
         .map_err(|e| bad_req(e.to_string()))?;
 

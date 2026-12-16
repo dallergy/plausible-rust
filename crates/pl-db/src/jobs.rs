@@ -124,6 +124,7 @@ pub struct Runner {
     pool: PgPool,
     handlers: HashMap<String, Handler>,
     concurrency: usize,
+    external_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Runner {
@@ -132,7 +133,15 @@ impl Runner {
             pool,
             handlers: HashMap::new(),
             concurrency: 2,
+            external_notify: None,
         }
+    }
+
+    /// Uses an externally driven `Notify` (e.g., from a shared `PgListener`) instead of opening
+    /// a dedicated idle Postgres connection for `LISTEN plausible_jobs`.
+    pub fn with_notify(mut self, notify: Arc<tokio::sync::Notify>) -> Self {
+        self.external_notify = Some(notify);
+        self
     }
 
     /// Jobs running at once across all workers. Default 2 keeps memory flat.
@@ -162,23 +171,27 @@ impl Runner {
         }
         let handlers = Arc::new(self.handlers);
         let sem = Arc::new(Semaphore::new(self.concurrency));
-        let notify = Arc::new(tokio::sync::Notify::new());
-        {
-            let pool = self.pool.clone();
-            let notify = notify.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Ok(mut l) = sqlx::postgres::PgListener::connect_with(&pool).await {
-                        if l.listen(JOBS_CHANNEL).await.is_ok() {
-                            while l.recv().await.is_ok() {
-                                notify.notify_one();
+        let notify = match self.external_notify {
+            Some(n) => n,
+            None => {
+                let n = Arc::new(tokio::sync::Notify::new());
+                let pool = self.pool.clone();
+                let n2 = n.clone();
+                tokio::spawn(async move {
+                    loop {
+                        if let Ok(mut l) = sqlx::postgres::PgListener::connect_with(&pool).await {
+                            if l.listen(JOBS_CHANNEL).await.is_ok() {
+                                while l.recv().await.is_ok() {
+                                    n2.notify_one();
+                                }
                             }
                         }
+                        tokio::time::sleep(Duration::from_secs(5)).await;
                     }
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                }
-            });
-        }
+                });
+                n
+            }
+        };
         let mut last_rescue = std::time::Instant::now() - Duration::from_secs(3600);
         loop {
             if last_rescue.elapsed() > Duration::from_secs(300) {
@@ -212,7 +225,7 @@ impl Runner {
                 }
                 Ok(None) => {
                     drop(permit);
-                    let _ = tokio::time::timeout(Duration::from_secs(60), notify.notified()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(300), notify.notified()).await;
                 }
                 Err(e) => {
                     drop(permit);

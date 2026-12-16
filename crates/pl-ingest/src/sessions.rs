@@ -10,6 +10,7 @@
 //! - Evicting a dirty slot immediately serializes it into the writer so zero updates are lost.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use pl_db::copy::{
@@ -192,6 +193,7 @@ impl Shard {
 
 pub struct SessionStore {
     shards: [Mutex<Shard>; SHARDS],
+    has_dirty: AtomicBool,
 }
 
 #[inline]
@@ -205,7 +207,23 @@ impl SessionStore {
         let per = (total_capacity.max(SHARDS) + SHARDS - 1) / SHARDS;
         Self {
             shards: std::array::from_fn(|_| Mutex::new(Shard::new(per))),
+            has_dirty: AtomicBool::new(false),
         }
+    }
+
+    #[inline]
+    pub fn shard_count(&self) -> usize {
+        SHARDS
+    }
+
+    #[inline]
+    pub fn has_dirty(&self) -> bool {
+        self.has_dirty.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn take_dirty(&self) -> bool {
+        self.has_dirty.swap(false, Ordering::AcqRel)
     }
 
     pub fn len(&self) -> usize {
@@ -231,7 +249,12 @@ impl SessionStore {
         // only when primary shard misses (avoiding two locks on the 99.9% common path!).
         let mut s_guard = self.shards[primary_shard].lock().unwrap();
         if let Some(idx) = s_guard.find_idx(ev.site_id, ev.user_id, ev.now_unix) {
-            return apply_to_existing(&mut s_guard.slots[idx], ev);
+            let out = apply_to_existing(&mut s_guard.slots[idx], ev);
+            drop(s_guard);
+            if !ev.is_engagement {
+                self.has_dirty.store(true, Ordering::Release);
+            }
+            return out;
         }
 
         if let Some(prev_uid) = ev.prev_user_id {
@@ -239,19 +262,34 @@ impl SessionStore {
                 let prev_shard = shard_of(ev.site_id, prev_uid);
                 if prev_shard == primary_shard {
                     if let Some(idx) = s_guard.find_idx(ev.site_id, prev_uid, ev.now_unix) {
-                        return apply_to_existing(&mut s_guard.slots[idx], ev);
+                        let out = apply_to_existing(&mut s_guard.slots[idx], ev);
+                        drop(s_guard);
+                        if !ev.is_engagement {
+                            self.has_dirty.store(true, Ordering::Release);
+                        }
+                        return out;
                     }
                 } else {
                     drop(s_guard);
                     {
                         let mut p_guard = self.shards[prev_shard].lock().unwrap();
                         if let Some(idx) = p_guard.find_idx(ev.site_id, prev_uid, ev.now_unix) {
-                            return apply_to_existing(&mut p_guard.slots[idx], ev);
+                            let out = apply_to_existing(&mut p_guard.slots[idx], ev);
+                            drop(p_guard);
+                            if !ev.is_engagement {
+                                self.has_dirty.store(true, Ordering::Release);
+                            }
+                            return out;
                         }
                     }
                     s_guard = self.shards[primary_shard].lock().unwrap();
                     if let Some(idx) = s_guard.find_idx(ev.site_id, ev.user_id, ev.now_unix) {
-                        return apply_to_existing(&mut s_guard.slots[idx], ev);
+                        let out = apply_to_existing(&mut s_guard.slots[idx], ev);
+                        drop(s_guard);
+                        if !ev.is_engagement {
+                            self.has_dirty.store(true, Ordering::Release);
+                        }
+                        return out;
                     }
                 }
             }
@@ -354,6 +392,7 @@ impl SessionStore {
             }
         }
         drop(s_guard);
+        self.has_dirty.store(true, Ordering::Release);
 
         // Flush any evicted dirty session outside the shard lock!
         if let (Some((old, old_meta)), Some(w)) = (evicted, writer) {
@@ -367,28 +406,40 @@ impl SessionStore {
         SessionOutcome::Active(session)
     }
 
-    /// Sweeps all dirty sessions across all 16 shards directly into `buf` (in `sessions_v2_raw`
-    /// COPY text format), clearing their `DIRTY` flags. Takes the interner read lock ONCE.
-    pub fn drain_dirty_into(&self, buf: &mut Vec<u8>) -> usize {
+    /// Sweeps dirty sessions from a single shard into `buf` (in `sessions_v2_raw` COPY TSV format),
+    /// clearing their `DIRTY` flags. Lets the writer stream 16 tiny ~64 KB chunks instead of one
+    /// giant 4 MB buffer!
+    pub fn drain_dirty_shard_into(&self, shard_idx: usize, buf: &mut Vec<u8>) -> usize {
+        let Some(shard_lock) = self.shards.get(shard_idx) else {
+            return 0;
+        };
         let mut count = 0usize;
         Interner::global().read_batch(|intern| {
-            for shard_lock in &self.shards {
-                let mut shard = shard_lock.lock().unwrap();
-                for i in 0..shard.slots.len() {
-                    if (shard.slots[i].flags & FLAG_DIRTY) != 0 {
-                        shard.slots[i].flags &= !FLAG_DIRTY;
-                        let s = shard.slots[i];
-                        let meta = if (s.flags & FLAG_HAS_META) != 0 {
-                            shard.entry_meta.get(&(s.site_id, s.session_id))
-                        } else {
-                            None
-                        };
-                        encode_session_copy_row(buf, &s, meta, &intern);
-                        count += 1;
-                    }
+            let mut shard = shard_lock.lock().unwrap();
+            for i in 0..shard.slots.len() {
+                if (shard.slots[i].flags & FLAG_DIRTY) != 0 {
+                    shard.slots[i].flags &= !FLAG_DIRTY;
+                    let s = shard.slots[i];
+                    let meta = if (s.flags & FLAG_HAS_META) != 0 {
+                        shard.entry_meta.get(&(s.site_id, s.session_id))
+                    } else {
+                        None
+                    };
+                    encode_session_copy_row(buf, &s, meta, &intern);
+                    count += 1;
                 }
             }
         });
+        count
+    }
+
+    /// Sweeps all dirty sessions across all 16 shards directly into `buf`.
+    pub fn drain_dirty_into(&self, buf: &mut Vec<u8>) -> usize {
+        self.has_dirty.store(false, Ordering::Release);
+        let mut count = 0usize;
+        for shard_idx in 0..SHARDS {
+            count += self.drain_dirty_shard_into(shard_idx, buf);
+        }
         count
     }
 
@@ -437,6 +488,24 @@ impl SessionStore {
             }
         }
         removed
+    }
+}
+
+impl pl_db::writer::SessionDrainer for SessionStore {
+    fn shard_count(&self) -> usize {
+        self.shard_count()
+    }
+
+    fn has_dirty(&self) -> bool {
+        self.has_dirty()
+    }
+
+    fn take_dirty(&self) -> bool {
+        self.take_dirty()
+    }
+
+    fn drain_shard(&self, shard_idx: usize, buf: &mut Vec<u8>) -> usize {
+        self.drain_dirty_shard_into(shard_idx, buf)
     }
 }
 
